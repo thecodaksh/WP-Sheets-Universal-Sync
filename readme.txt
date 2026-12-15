@@ -16,18 +16,24 @@ Stop manually exporting CSV files! WP Sheets Universal Sync connects your WordPr
 
 Unlike freemium connectors that lock basic features behind expensive upgrades, WP Sheets Universal Sync gives you unlimited syncing out of the box.
 
+**Key Features:**
+
+* Automatic Field Mapping: The plugin creates sheet columns for form fields, with easy mapping and full manual mapping control.
+* Create Spreadsheet & Sheet: Create and customize an unlimited number of new spreadsheets and tabs in a few clicks.
+* Add / Edit / Delete / Reorder Columns: Full control over column settings directly from the admin area.
+* View / Clear / Download: View, clear, and download your Google Spreadsheet with one click from the plugin settings page.
+* Submission Date & Time: Automatically adds a column with form submission timestamps.
+* Multisite Ready: Fully compatible with WordPress multisite networks.
+* Direct Sheet Access from Dashboard: View, clear, or download your connected Google Sheets from the WordPress admin area.
+* Secure Google OAuth Authentication: Connect safely with Google's official OAuth authentication.
+* No-Code Setup: No APIs, scripts, or technical skills needed. Set up the integration in a few clicks.
+* AI Platform Connector: Connect directly to Claude, ChatGPT, Gemini AI, and other AI platforms.
+
 **What You Can Sync:**
 
 * Contact Forms: Capture entries instantly from Contact Form 7, Elementor Pro Forms, WPForms, Gravity Forms, and Ninja Forms.
-* Optional AI Summary: Add a short AI summary column to synced rows with any OpenAI-compatible endpoint.
+* Optional AI Summary: Add a short AI summary column to synced rows.
 * Signed Sync Logs: Track errors from Google Sheets, forms, Email / SMTP, AI, security, and WordPress.
-
-**Why Choose WP Sheets Universal Sync?**
-
-* Direct Connection: Data goes straight from your WordPress server to Google's API with a Service Account key, or through your own Apps Script Web App. No third-party middleman servers.
-* Custom Field Mapping: Choose exactly which fields appear and arrange column headers in any order.
-* Test Row Tool: Send one test row and confirm the connection before going live.
-* Developer Friendly: Clean hooks and filters to customize providers and payloads.
 
 **Admin Pages:**
 

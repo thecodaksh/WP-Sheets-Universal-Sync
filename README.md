@@ -1,25 +1,26 @@
 # WP Sheets Universal Sync
 
-**WP Sheets Universal Sync** is a lightweight, free, and open-source WordPress plugin that syncs your form submissions directly to Google Sheets in real time — with zero row limits or paywalls.
+**WP Sheets Universal Sync** is a lightweight, free, and open-source WordPress plugin that syncs your form submissions directly to Google Sheets in real time — with zero row limits or paywalls. It supports Contact Form 7, Elementor Pro Forms, WPForms, Gravity Forms, and Ninja Forms.
 
 ## ✨ Key Features
 
-- **Real-Time Auto Sync**: Appends a row in Google Sheets the moment a form is submitted.
-- **Completely Free & Unlimited**: No hidden fees, row caps, or "Pro" locks for essential syncing features.
-- **Custom Column Mapping**: Map any form field key directly to a specific spreadsheet column.
-- **Multi-Plugin Compatibility**: Works with Contact Form 7, Elementor Pro Forms, WPForms, Gravity Forms, and Ninja Forms.
-- **Two Connection Modes**: Use an Apps Script Webhook URL or connect directly with a Google Service Account JSON key.
-- **Test Row Tool**: Send a test row to check the connection before you collect live submissions.
-- **Signed Sync Logs**: Errors from Google Sheets, forms, Email / SMTP, AI, security, and WordPress go to Sync Logs. Every log row has a SHA-256 signature (HMAC) to detect changes.
-- **Optional AI Summary**: Add a short AI summary column to synced rows with any OpenAI-compatible endpoint.
-- **Setup Wizard**: A 6-step wizard helps you connect Google Sheets, test the connection, and add your first sync rule.
+- **Automatic Field Mapping**: The system automatically creates sheet columns for form fields. It gives you easy field mapping and full manual mapping control.
+- **Create Spreadsheet & Sheet**: Create and customize an unlimited number of new spreadsheets and sheet tabs in a few clicks.
+- **Add / Edit / Delete / Reorder Columns**: Get complete control over column settings. Add, edit, delete, and reorder sheet columns directly from the admin area.
+- **View / Clear / Download**: Get all options in one place. View, clear, and download your Google Spreadsheet with a single click from the plugin settings page.
+- **Submission Date & Time**: Automatically adds a column with form submission timestamps for better data tracking and entry management.
+- **Multisite Ready**: Fully compatible with WordPress multisite networks. Ideal for agencies, enterprises, and global businesses.
+- **Direct Sheet Access from Dashboard**: View, clear, or download your connected Google Sheets right from the WordPress admin area. Manage data, export reports, or clear old entries without switching tools or tabs.
+- **Secure Google OAuth Authentication**: Connect safely with Google's official OAuth authentication. Your data stays protected with industry-standard security, with seamless access between Elementor Forms and Google Sheets.
+- **No-Code Setup — No Technical Skills Required**: No APIs, scripts, or technical skills needed. Set up the integration in a few clicks and start syncing form submissions with Google Sheets right away.
+- **AI Platform Connector**: Connect directly to Claude, ChatGPT, Gemini AI, and other AI platforms.
 
 ## 🚀 Installation
 
 1. Download the latest release `.zip` from the Releases tab, or clone this repository into your `wp-content/plugins/wp-sheets-universal-sync/` directory.
 2. Activate **WP Sheets Universal Sync** through the Plugins menu in WordPress.
-3. Follow the Setup Wizard, or open **Sheets Sync > Settings** and paste your Apps Script Web App URL or your Google Service Account JSON key.
-4. Add a Sync Rule (form provider, Spreadsheet ID, tab name) and send a test row.
+3. Follow the Setup Wizard, or open **Sheets Sync > Settings** and connect your Google account with secure OAuth (or paste your Google Service Account JSON key).
+4. Add a Sync Rule with your Spreadsheet ID and tab name. The plugin creates the sheet columns for your form fields automatically. Send a test row to finish.
 
 ## 🤝 Contributing
 
