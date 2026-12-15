@@ -1,0 +1,94 @@
+<?php
+/**
+ * WPForms adapter.
+ *
+ * Hook: wpforms_process_complete.
+ * Form ID is the WPForms form ID. Field keys are WPForms field IDs
+ * (the "name" property of each field, usually a number).
+ *
+ * @package WP_Sheets_Universal_Sync
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+class WPSUS_Provider_WPForms extends WPSUS_Abstract_Provider {
+
+	/**
+	 * @return string
+	 */
+	public function get_slug() {
+		return 'wpforms';
+	}
+
+	/**
+	 * @return string
+	 */
+	public function get_label() {
+		return __( 'WPForms', 'wp-sheets-universal-sync' );
+	}
+
+	/**
+	 * @return bool
+	 */
+	public function is_available() {
+		return defined( 'WPFORMS_VERSION' ) || function_exists( 'wpforms' );
+	}
+
+	/**
+	 * Register the WPForms hook.
+	 *
+	 * @param WPSUS_Form_Manager $manager Manager.
+	 * @return void
+	 */
+	public function register_hooks( $manager ) {
+		add_action(
+			'wpforms_process_complete',
+			function ( $fields, $entry, $form_data, $entry_id ) use ( $manager ) {
+				try {
+					if ( ! is_array( $fields ) ) {
+						return;
+					}
+
+					$skip_types = array( 'divider', 'html', 'pagebreak', 'section', 'captcha', 'entry-preview' );
+					$clean      = array();
+
+					foreach ( $fields as $field ) {
+						if ( ! is_array( $field ) ) {
+							continue;
+						}
+						$type = isset( $field['type'] ) ? strtolower( (string) $field['type'] ) : '';
+						if ( in_array( $type, $skip_types, true ) ) {
+							continue;
+						}
+
+						$name = isset( $field['name'] ) ? trim( (string) $field['name'] ) : '';
+						if ( '' === $name ) {
+							$name = isset( $field['id'] ) ? 'field_' . (string) $field['id'] : '';
+						}
+						if ( '' === $name || 'submit' === $name ) {
+							continue;
+						}
+
+						$value          = isset( $field['value'] ) ? $field['value'] : '';
+						$clean[ $name ] = $value;
+					}
+
+					$form_id = isset( $form_data['id'] ) ? (string) $form_data['id'] : '';
+					$title   = isset( $form_data['settings']['form_title'] ) && '' !== $form_data['settings']['form_title']
+						? (string) $form_data['settings']['form_title']
+						/* translators: %s: WPForms form ID. */
+						: sprintf( __( 'WPForms #%s', 'wp-sheets-universal-sync' ), $form_id );
+
+					$manager->handle_submission( $this->get_slug(), $this->normalize( $form_id, $title, $clean ) );
+				} catch ( Throwable $e ) {
+					// Never break the form submission for the visitor.
+					unset( $e );
+				}
+			},
+			10,
+			4
+		);
+	}
+}

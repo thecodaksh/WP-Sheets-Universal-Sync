@@ -1,0 +1,1815 @@
+<?php
+/**
+ * Admin pages: Summary, Sync Rules, Settings, Help, Sync Logs and the Setup Wizard.
+ *
+ * @package WP_Sheets_Universal_Sync
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+class WPSUS_Admin_UI {
+
+	const WIZARD_STEPS = 6;
+
+	/**
+	 * Settings handler (sanitizers and AJAX).
+	 *
+	 * @var WPSUS_Settings
+	 */
+	private $settings;
+
+	/**
+	 * Form manager.
+	 *
+	 * @var WPSUS_Form_Manager
+	 */
+	private $manager;
+
+	/**
+	 * Screen hooks of this plugin's admin pages.
+	 *
+	 * @var string[]
+	 */
+	private $page_hooks = array();
+
+	/**
+	 * Constructor.
+	 *
+	 * @param WPSUS_Settings     $settings Settings handler.
+	 * @param WPSUS_Form_Manager $manager  Form manager.
+	 */
+	public function __construct( $settings, $manager ) {
+		$this->settings = $settings;
+		$this->manager  = $manager;
+
+		add_action( 'admin_menu', array( $this, 'add_menu_pages' ) );
+		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_assets' ) );
+		add_action( 'admin_init', array( $this, 'handle_wizard_post' ) );
+		add_action( 'admin_init', array( $this, 'handle_relaunch' ) );
+		add_action( 'admin_init', array( $this, 'maybe_redirect_to_wizard' ), 30 );
+	}
+
+	/* ---------------------------------------------------------------------
+	 * Menu and assets
+	 * ----------------------------------------------------------------- */
+
+	/**
+	 * Register menu pages.
+	 *
+	 * @return void
+	 */
+	public function add_menu_pages() {
+		$cap  = 'manage_options';
+		$main = add_menu_page(
+			__( 'Sheets Sync Summary', 'wp-sheets-universal-sync' ),
+			__( 'Sheets Sync', 'wp-sheets-universal-sync' ),
+			$cap,
+			WPSUS_Settings::DASHBOARD_SLUG,
+			array( $this, 'render_summary_page' ),
+			'dashicons-editor-table',
+			80
+		);
+
+		$pages = array(
+			$main,
+			add_submenu_page( WPSUS_Settings::DASHBOARD_SLUG, __( 'Summary', 'wp-sheets-universal-sync' ), __( 'Summary', 'wp-sheets-universal-sync' ), $cap, WPSUS_Settings::DASHBOARD_SLUG, array( $this, 'render_summary_page' ) ),
+			add_submenu_page( WPSUS_Settings::DASHBOARD_SLUG, __( 'Sync Rules', 'wp-sheets-universal-sync' ), __( 'Sync Rules', 'wp-sheets-universal-sync' ), $cap, WPSUS_Settings::RULES_SLUG, array( $this, 'render_rules_page' ) ),
+			add_submenu_page( WPSUS_Settings::DASHBOARD_SLUG, __( 'Settings', 'wp-sheets-universal-sync' ), __( 'Settings', 'wp-sheets-universal-sync' ), $cap, WPSUS_Settings::PAGE_SLUG, array( $this, 'render_settings_page' ) ),
+			add_submenu_page( WPSUS_Settings::DASHBOARD_SLUG, __( 'Help', 'wp-sheets-universal-sync' ), __( 'Help', 'wp-sheets-universal-sync' ), $cap, WPSUS_Settings::HELP_SLUG, array( $this, 'render_help_page' ) ),
+			add_submenu_page( WPSUS_Settings::DASHBOARD_SLUG, __( 'Sync Logs', 'wp-sheets-universal-sync' ), __( 'Sync Logs', 'wp-sheets-universal-sync' ), $cap, WPSUS_Settings::LOGS_SLUG, array( $this, 'render_logs_page' ) ),
+		);
+
+		// Hidden setup wizard page.
+		$wizard = add_submenu_page( '', __( 'Setup Wizard', 'wp-sheets-universal-sync' ), '', $cap, WPSUS_Settings::WIZARD_SLUG, array( $this, 'render_wizard_page' ) );
+
+		foreach ( $pages as $hook ) {
+			if ( is_string( $hook ) && '' !== $hook ) {
+				$this->page_hooks[] = $hook;
+			}
+		}
+		if ( is_string( $wizard ) && '' !== $wizard ) {
+			$this->page_hooks[] = $wizard;
+		}
+	}
+
+	/**
+	 * Enqueue admin CSS and JS only on plugin pages.
+	 *
+	 * @param string $hook Current admin page hook.
+	 * @return void
+	 */
+	public function enqueue_assets( $hook ) {
+		if ( ! in_array( $hook, $this->page_hooks, true ) ) {
+			return;
+		}
+
+		wp_enqueue_style( 'wpsus-admin', WPSUS_PLUGIN_URL . 'assets/css/admin.css', array(), WPSUS_VERSION );
+		wp_enqueue_script( 'wpsus-admin', WPSUS_PLUGIN_URL . 'assets/js/admin.js', array(), WPSUS_VERSION, true );
+		wp_localize_script(
+			'wpsus-admin',
+			'wpsusAdmin',
+			array(
+				'ajaxUrl' => admin_url( 'admin-ajax.php' ),
+				'nonce'   => wp_create_nonce( 'wpsus_admin_nonce' ),
+				'i18n'    => array(
+					'sending'      => __( 'Sending test row…', 'wp-sheets-universal-sync' ),
+					'success'      => __( 'Test row sent. Check your Google Sheet.', 'wp-sheets-universal-sync' ),
+					'error'        => __( 'Test failed. See Sync Logs for the full error.', 'wp-sheets-universal-sync' ),
+					'emptyFields'  => __( 'Enter the Spreadsheet ID and Sheet name first.', 'wp-sheets-universal-sync' ),
+					'confirmClear' => __( 'Delete all log entries? This also removes their signatures.', 'wp-sheets-universal-sync' ),
+					'copied'       => __( 'Copied!', 'wp-sheets-universal-sync' ),
+				),
+			)
+		);
+	}
+
+	/* ---------------------------------------------------------------------
+	 * Wizard state and URL helpers
+	 * ----------------------------------------------------------------- */
+
+	/**
+	 * Current wizard state. Existing installs with rules count as complete.
+	 *
+	 * @return array{completed:int,step:int}
+	 */
+	public static function wizard_state() {
+		$state = get_option( WPSUS_Settings::WIZARD_OPTION, null );
+		if ( is_array( $state ) ) {
+			return wp_parse_args(
+				$state,
+				array(
+					'completed' => 0,
+					'step'      => 1,
+				)
+			);
+		}
+
+		$rules = get_option( WPSUS_Settings::RULES_OPTION, array() );
+		return array(
+			'completed' => ! empty( $rules ) ? 1 : 0,
+			'step'      => 1,
+		);
+	}
+
+	/**
+	 * Mark the wizard as done.
+	 *
+	 * @return void
+	 */
+	private function complete_wizard() {
+		delete_transient( $this->errors_key() );
+		update_option( WPSUS_Settings::WIZARD_OPTION, array( 'completed' => 1, 'step' => 1 ), false );
+	}
+
+	/**
+	 * Save the current wizard step.
+	 *
+	 * @param int $step Step number.
+	 * @return void
+	 */
+	private function set_wizard_step( $step ) {
+		$step = max( 1, min( self::WIZARD_STEPS, absint( $step ) ) );
+		update_option( WPSUS_Settings::WIZARD_OPTION, array( 'completed' => 0, 'step' => $step ), false );
+	}
+
+	/**
+	 * URL of one admin page.
+	 *
+	 * @param string $slug Page slug.
+	 * @param array  $args Extra query args.
+	 * @return string
+	 */
+	private function page_url( $slug, $args = array() ) {
+		$args = array_merge( array( 'page' => $slug ), $args );
+		return add_query_arg( $args, admin_url( 'admin.php' ) );
+	}
+
+	/**
+	 * Transient key for wizard error messages of the current user.
+	 *
+	 * @return string
+	 */
+	private function errors_key() {
+		return 'wpsus_wizard_err_' . get_current_user_id();
+	}
+
+	/**
+	 * Store wizard error messages for the next request.
+	 *
+	 * @param string[] $messages Messages.
+	 * @return void
+	 */
+	private function set_wizard_errors( $messages ) {
+		set_transient( $this->errors_key(), array_values( array_map( 'strval', $messages ) ), 120 );
+	}
+
+	/**
+	 * Read and remove wizard error messages.
+	 *
+	 * @return string[]
+	 */
+	private function pull_wizard_errors() {
+		$messages = get_transient( $this->errors_key() );
+		delete_transient( $this->errors_key() );
+		return is_array( $messages ) ? $messages : array();
+	}
+
+	/**
+	 * Stop and redirect safely.
+	 *
+	 * @param string $url Target URL.
+	 * @return void
+	 */
+	private function redirect( $url ) {
+		wp_safe_redirect( $url );
+		exit;
+	}
+
+	/* ---------------------------------------------------------------------
+	 * Wizard POST handling and first-run redirect
+	 * ----------------------------------------------------------------- */
+
+	/**
+	 * Process wizard form posts (nonce + capability checked).
+	 *
+	 * @return void
+	 */
+	public function handle_wizard_post() {
+		if ( empty( $_POST['wpsus_wizard_action'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked below.
+			return;
+		}
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+		check_admin_referer( 'wpsus_wizard', 'wpsus_wizard_nonce' );
+
+		$action = sanitize_key( wp_unslash( $_POST['wpsus_wizard_action'] ) );
+		$step   = isset( $_POST['wpsus_wizard_step'] ) ? absint( $_POST['wpsus_wizard_step'] ) : 1;
+		$step   = max( 1, min( self::WIZARD_STEPS, $step ) );
+		$skip   = ! empty( $_POST['wpsus_wizard_skip'] );
+
+		if ( 'skip_all' === $action || 'finish' === $action ) {
+			$this->complete_wizard();
+			$this->redirect( $this->page_url( WPSUS_Settings::DASHBOARD_SLUG ) );
+		}
+
+		if ( 'step' !== $action ) {
+			return;
+		}
+
+		if ( $skip ) {
+			if ( 1 === $step || self::WIZARD_STEPS === $step ) {
+				$this->complete_wizard();
+				$this->redirect( $this->page_url( WPSUS_Settings::DASHBOARD_SLUG ) );
+			}
+			$next_step = min( self::WIZARD_STEPS, $step + 1 );
+			$this->set_wizard_step( $next_step );
+			$this->redirect( $this->page_url( WPSUS_Settings::WIZARD_SLUG, array( 'step' => $next_step ) ) );
+		}
+
+		$next = min( self::WIZARD_STEPS, $step + 1 );
+
+		switch ( $step ) {
+			case 2:
+				$raw   = isset( $_POST['wpsus_settings'] ) && is_array( $_POST['wpsus_settings'] ) ? wp_unslash( $_POST['wpsus_settings'] ) : array(); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sanitized in sanitize_settings().
+				$clean = $this->settings->sanitize_settings( $raw );
+				update_option( WPSUS_Settings::OPTION, $clean, false );
+
+				$errors = get_settings_errors( WPSUS_Settings::OPTION );
+				if ( ! empty( $errors ) ) {
+					$messages = array();
+					foreach ( $errors as $error ) {
+						$messages[] = isset( $error['message'] ) ? (string) $error['message'] : '';
+					}
+					$this->set_wizard_errors( $messages );
+					$this->set_wizard_step( 2 );
+					$this->redirect( $this->page_url( WPSUS_Settings::WIZARD_SLUG, array( 'step' => 2 ) ) );
+				}
+				if ( ! WPSUS_Settings::is_connection_ready( $clean ) ) {
+					$this->set_wizard_errors( array( __( 'Add the Apps Script URL or the Service Account JSON for the selected mode.', 'wp-sheets-universal-sync' ) ) );
+					$this->set_wizard_step( 2 );
+					$this->redirect( $this->page_url( WPSUS_Settings::WIZARD_SLUG, array( 'step' => 2 ) ) );
+				}
+				break;
+
+			case 4:
+				$posted = isset( $_POST['wpsus_rules'] ) && is_array( $_POST['wpsus_rules'] ) ? wp_unslash( $_POST['wpsus_rules'] ) : array(); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sanitized in sanitize_rules().
+				$clean  = $this->settings->sanitize_rules( $posted );
+
+				if ( empty( $clean ) ) {
+					$this->set_wizard_errors( array( __( 'Fill the Form provider, Spreadsheet ID and Sheet / Tab name. The rule was not saved.', 'wp-sheets-universal-sync' ) ) );
+					$this->set_wizard_step( 4 );
+					$this->redirect( $this->page_url( WPSUS_Settings::WIZARD_SLUG, array( 'step' => 4 ) ) );
+				}
+
+				$existing = get_option( WPSUS_Settings::RULES_OPTION, array() );
+				$existing = is_array( $existing ) ? $existing : array();
+				$existing[] = $clean[0];
+				update_option( WPSUS_Settings::RULES_OPTION, array_values( $existing ), false );
+				break;
+
+			case 5:
+				$raw   = isset( $_POST['wpsus_ai'] ) && is_array( $_POST['wpsus_ai'] ) ? wp_unslash( $_POST['wpsus_ai'] ) : array(); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sanitized in WPSUS_AI::sanitize_settings().
+				$clean = WPSUS_AI::sanitize_settings( $raw );
+				update_option( WPSUS_AI::OPTION, $clean, false );
+
+				$errors = get_settings_errors( WPSUS_AI::OPTION );
+				if ( ! empty( $errors ) ) {
+					$messages = array();
+					foreach ( $errors as $error ) {
+						$messages[] = isset( $error['message'] ) ? (string) $error['message'] : '';
+					}
+					$this->set_wizard_errors( $messages );
+					$this->set_wizard_step( 5 );
+					$this->redirect( $this->page_url( WPSUS_Settings::WIZARD_SLUG, array( 'step' => 5 ) ) );
+				}
+				break;
+
+			case 6:
+				$this->complete_wizard();
+				$this->redirect( $this->page_url( WPSUS_Settings::DASHBOARD_SLUG ) );
+				break;
+		}
+
+		$this->set_wizard_step( $next );
+		$this->redirect( $this->page_url( WPSUS_Settings::WIZARD_SLUG, array( 'step' => $next ) ) );
+	}
+
+	/**
+	 * "Relaunch wizard" button handler.
+	 *
+	 * @return void
+	 */
+	public function handle_relaunch() {
+		if ( empty( $_POST['wpsus_relaunch_wizard'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked below.
+			return;
+		}
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+		check_admin_referer( 'wpsus_relaunch_wizard', 'wpsus_relaunch_nonce' );
+		$this->set_wizard_step( 1 );
+		$this->redirect( $this->page_url( WPSUS_Settings::WIZARD_SLUG, array( 'step' => 1 ) ) );
+	}
+
+	/**
+	 * Send first-time users to the wizard, and send new activations to it.
+	 *
+	 * @return void
+	 */
+	public function maybe_redirect_to_wizard() {
+		if ( wp_doing_ajax() || ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+
+		$global_page = isset( $GLOBALS['pagenow'] ) ? (string) $GLOBALS['pagenow'] : '';
+
+		// Right after activation, WordPress opens plugins.php?activated=true.
+		if ( 'plugins.php' === $global_page && isset( $_GET['activated'] ) && ( ! isset( $_GET['activate-multi'] ) ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display redirect only.
+			$state = self::wizard_state();
+			if ( empty( $state['completed'] ) ) {
+				$this->redirect( $this->page_url( WPSUS_Settings::WIZARD_SLUG, array( 'step' => 1 ) ) );
+			}
+			return;
+		}
+
+		if ( ! isset( $_GET['page'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display redirect only.
+			return;
+		}
+
+		$page = sanitize_key( wp_unslash( $_GET['page'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display redirect only.
+		$ours = array(
+			WPSUS_Settings::DASHBOARD_SLUG,
+			WPSUS_Settings::RULES_SLUG,
+			WPSUS_Settings::PAGE_SLUG,
+			WPSUS_Settings::HELP_SLUG,
+			WPSUS_Settings::LOGS_SLUG,
+		);
+
+		if ( ! in_array( $page, $ours, true ) ) {
+			return;
+		}
+
+		$state = self::wizard_state();
+		if ( ! empty( $state['completed'] ) ) {
+			return;
+		}
+
+		$this->redirect( $this->page_url( WPSUS_Settings::WIZARD_SLUG, array( 'step' => 1 ) ) );
+	}
+
+	/* ---------------------------------------------------------------------
+	 * Shared UI helpers
+	 * ----------------------------------------------------------------- */
+
+	/**
+	 * Output an inline SVG icon.
+	 *
+	 * @param string $name Icon name.
+	 * @return void
+	 */
+	private function icon( $name ) {
+		$paths = array(
+			'sheet'    => '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 9h18M9 9v12"/>',
+			'grid'     => '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+			'list'     => '<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
+			'sliders'  => '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
+			'help'     => '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.3a2.6 2.6 0 1 1 4.1 2.1c-.9.6-1.6 1.1-1.6 2.1"/><path d="M12 16.8h.01"/>',
+			'activity' => '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
+			'refresh'  => '<path d="M20 11a8 8 0 0 0-14.9-3M4 4v4h4M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4"/>',
+			'check'    => '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.8 2.8L16 9.5"/>',
+			'alert'    => '<path d="M12 3.5L2.5 20h19L12 3.5z"/><path d="M12 9.5v4.5M12 17h.01"/>',
+			'wand'     => '<path d="M4 20L16 8M14 4l1 2 2 1-2 1-1 2-1-2-2-1 2-1 1-2zM19 12l.7 1.3L21 14l-1.3.7L19 16l-.7-1.3L17 14l1.3-.7L19 12z"/>',
+			'arrow'    => '<path d="M5 12h14M13 6l6 6-6 6"/>',
+			'spark'    => '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z"/>',
+			'plug'     => '<path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0V8zM12 17v4"/>',
+			'shield'   => '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3z"/><path d="M8.5 12l2.3 2.3 4.7-4.8"/>',
+			'lock'     => '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+		);
+		$path = isset( $paths[ $name ] ) ? $paths[ $name ] : $paths['sheet'];
+		echo '<svg class="wpsus-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' . $path . '</svg>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- fixed SVG markup.
+	}
+
+	/**
+	 * Print a custom button or link button.
+	 *
+	 * @param string $label Label text.
+	 * @param string $href  Optional link URL. Empty = button element.
+	 * @param string $style Style variant: primary, ghost, danger, soft.
+	 * @param array  $attrs Extra HTML attributes (name, value, type, id, aria-label).
+	 * @return void
+	 */
+	private function button( $label, $href = '', $style = 'primary', $attrs = array() ) {
+		$class = 'wpsus-btn wpsus-btn--' . sanitize_key( $style );
+
+		if ( '' !== $href ) {
+			echo '<a class="' . esc_attr( $class ) . '" href="' . esc_url( $href ) . '">' . esc_html( $label ) . '</a>';
+			return;
+		}
+
+		$html = '';
+		foreach ( $attrs as $key => $value ) {
+			$html .= ' ' . sanitize_key( $key ) . '="' . esc_attr( (string) $value ) . '"';
+		}
+		echo '<button type="' . esc_attr( isset( $attrs['type'] ) ? $attrs['type'] : 'submit' ) . '" class="' . esc_attr( $class ) . '"' . $html . '>' . esc_html( $label ) . '</button>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- attributes escaped above.
+	}
+
+	/**
+	 * Render the admin notices from GET after a redirect.
+	 *
+	 * @param string $notice Notice key.
+	 * @return void
+	 */
+	private function render_notices( $notice ) {
+		if ( 'rules_saved' === $notice ) {
+			echo '<div class="wpsus-alert wpsus-alert--success" role="status"><p>' . esc_html__( 'Sync rules saved.', 'wp-sheets-universal-sync' ) . '</p></div>';
+		}
+	}
+
+	/**
+	 * Render the top bar with brand, nav tabs and "Relaunch the wizard".
+	 *
+	 * @param string $active Active page slug.
+	 * @return void
+	 */
+	private function render_topbar( $active ) {
+		$tabs = array(
+			WPSUS_Settings::DASHBOARD_SLUG => array( __( 'Summary', 'wp-sheets-universal-sync' ), 'grid' ),
+			WPSUS_Settings::RULES_SLUG     => array( __( 'Sync Rules', 'wp-sheets-universal-sync' ), 'list' ),
+			WPSUS_Settings::PAGE_SLUG      => array( __( 'Settings', 'wp-sheets-universal-sync' ), 'sliders' ),
+			WPSUS_Settings::HELP_SLUG      => array( __( 'Help', 'wp-sheets-universal-sync' ), 'help' ),
+			WPSUS_Settings::LOGS_SLUG      => array( __( 'Logs', 'wp-sheets-universal-sync' ), 'activity' ),
+		);
+		?>
+		<div class="wpsus-topbar">
+			<a class="wpsus-brand" href="<?php echo esc_url( $this->page_url( WPSUS_Settings::DASHBOARD_SLUG ) ); ?>">
+				<span class="wpsus-brand__logo" aria-hidden="true"><?php $this->icon( 'sheet' ); ?></span>
+				<span class="wpsus-brand__text">
+					<span class="wpsus-brand__name"><?php esc_html_e( 'Sheets Universal Sync', 'wp-sheets-universal-sync' ); ?></span>
+					<span class="wpsus-brand__meta"><?php echo esc_html( sprintf( /* translators: %s: plugin version. */ __( 'Version %s', 'wp-sheets-universal-sync' ), WPSUS_VERSION ) ); ?></span>
+				</span>
+			</a>
+
+			<nav class="wpsus-nav" aria-label="<?php esc_attr_e( 'Plugin pages', 'wp-sheets-universal-sync' ); ?>">
+				<?php foreach ( $tabs as $slug => $tab ) : ?>
+					<a class="wpsus-nav__item <?php echo $slug === $active ? 'is-active' : ''; ?>" href="<?php echo esc_url( $this->page_url( $slug ) ); ?>" <?php echo $slug === $active ? 'aria-current="page"' : ''; ?>>
+						<?php $this->icon( $tab[1] ); ?>
+						<span><?php echo esc_html( $tab[0] ); ?></span>
+					</a>
+				<?php endforeach; ?>
+			</nav>
+
+			<div class="wpsus-topbar__actions">
+				<form method="post" action="<?php echo esc_url( $this->page_url( $active ) ); ?>">
+					<?php wp_nonce_field( 'wpsus_relaunch_wizard', 'wpsus_relaunch_nonce' ); ?>
+					<button type="submit" name="wpsus_relaunch_wizard" value="1" class="wpsus-btn wpsus-btn--ghost">
+						<?php $this->icon( 'refresh' ); ?>
+						<span><?php esc_html_e( 'Relaunch the wizard', 'wp-sheets-universal-sync' ); ?></span>
+					</button>
+				</form>
+			</div>
+		</div>
+		<?php
+	}
+
+	/**
+	 * Page heading block.
+	 *
+	 * @param string $title    Title.
+	 * @param string $subtitle Subtitle.
+	 * @param array  $actions  Optional list of actions: array(label, href, style).
+	 * @return void
+	 */
+	private function page_head( $title, $subtitle, $actions = array() ) {
+		?>
+		<div class="wpsus-pagehead">
+			<div>
+				<h1><?php echo esc_html( $title ); ?></h1>
+				<p><?php echo esc_html( $subtitle ); ?></p>
+			</div>
+			<?php if ( ! empty( $actions ) ) : ?>
+				<div class="wpsus-pagehead__actions">
+					<?php foreach ( $actions as $action ) : ?>
+						<?php $this->button( $action[0], isset( $action[1] ) ? $action[1] : '', isset( $action[2] ) ? $action[2] : 'primary' ); ?>
+					<?php endforeach; ?>
+				</div>
+			<?php endif; ?>
+		</div>
+		<?php
+	}
+
+	/* ---------------------------------------------------------------------
+	 * Summary page
+	 * ----------------------------------------------------------------- */
+
+	/**
+	 * Render the summary page.
+	 *
+	 * @return void
+	 */
+	public function render_summary_page() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+
+		$rules = get_option( WPSUS_Settings::RULES_OPTION, array() );
+		$rules = is_array( $rules ) ? $rules : array();
+
+		$active_rules = 0;
+		foreach ( $rules as $rule ) {
+			if ( is_array( $rule ) && ! empty( $rule['enabled'] ) ) {
+				$active_rules++;
+			}
+		}
+
+		$settings   = WPSUS_Settings::get_settings();
+		$ready      = WPSUS_Settings::is_connection_ready( $settings );
+		$mode_label = ( 'service_account' === $settings['connection_mode'] ) ? __( 'Service Account JSON', 'wp-sheets-universal-sync' ) : __( 'Apps Script Webhook', 'wp-sheets-universal-sync' );
+		$ai_ready   = WPSUS_AI::is_ready();
+		$counts     = WPSUS_Sync_Log::get_summary_counts();
+		$recent     = WPSUS_Sync_Log::get_logs( 5 );
+
+		$rules_url   = $this->page_url( WPSUS_Settings::RULES_SLUG );
+		$logs_url    = $this->page_url( WPSUS_Settings::LOGS_SLUG );
+		$settings_url = $this->page_url( WPSUS_Settings::PAGE_SLUG );
+		$wizard_url  = $this->page_url( WPSUS_Settings::WIZARD_SLUG, array( 'step' => 1 ) );
+		$help_url    = $this->page_url( WPSUS_Settings::HELP_SLUG );
+		?>
+		<div class="wrap wpsus-app">
+			<?php $this->render_topbar( WPSUS_Settings::DASHBOARD_SLUG ); ?>
+
+			<?php $this->page_head( __( 'Summary', 'wp-sheets-universal-sync' ), __( 'A quick view of your Google Sheets sync health.', 'wp-sheets-universal-sync' ) ); ?>
+
+			<?php if ( ! $ready ) : ?>
+				<div class="wpsus-banner wpsus-banner--warn">
+					<span class="wpsus-banner__icon"><?php $this->icon( 'alert' ); ?></span>
+					<div class="wpsus-banner__text">
+						<strong><?php esc_html_e( 'Setup is not finished.', 'wp-sheets-universal-sync' ); ?></strong>
+						<span><?php esc_html_e( 'Add your Google Sheets connection first. The wizard guides you step by step.', 'wp-sheets-universal-sync' ); ?></span>
+					</div>
+					<?php $this->button( __( 'Open Setup Wizard', 'wp-sheets-universal-sync' ), $wizard_url, 'primary' ); ?>
+				</div>
+			<?php elseif ( 0 === $active_rules ) : ?>
+				<div class="wpsus-banner wpsus-banner--warn">
+					<span class="wpsus-banner__icon"><?php $this->icon( 'alert' ); ?></span>
+					<div class="wpsus-banner__text">
+						<strong><?php esc_html_e( 'Connection saved. Add a sync rule next.', 'wp-sheets-universal-sync' ); ?></strong>
+						<span><?php esc_html_e( 'A sync rule tells the plugin which form sends data to which sheet.', 'wp-sheets-universal-sync' ); ?></span>
+					</div>
+					<?php $this->button( __( 'Add Sync Rule', 'wp-sheets-universal-sync' ), $rules_url, 'primary' ); ?>
+				</div>
+			<?php else : ?>
+				<div class="wpsus-banner wpsus-banner--success">
+					<span class="wpsus-banner__icon"><?php $this->icon( 'check' ); ?></span>
+					<div class="wpsus-banner__text">
+						<strong><?php esc_html_e( 'Your sheets sync is configured!', 'wp-sheets-universal-sync' ); ?></strong>
+						<span>
+							<?php
+							echo esc_html(
+								sprintf(
+									/* translators: 1: active rules, 2: connection mode. */
+									__( '%1$d active sync rule(s) using %2$s.', 'wp-sheets-universal-sync' ),
+									$active_rules,
+									$mode_label
+								)
+							);
+							?>
+						</span>
+					</div>
+					<?php $this->button( __( 'Send a test row', 'wp-sheets-universal-sync' ), $settings_url . '#wpsus-test', 'primary' ); ?>
+				</div>
+			<?php endif; ?>
+
+			<div class="wpsus-stats">
+				<div class="wpsus-stat wpsus-stat--blue">
+					<span class="wpsus-stat__icon"><?php $this->icon( 'list' ); ?></span>
+					<div class="wpsus-stat__body">
+						<span class="wpsus-stat__num"><?php echo esc_html( (string) $active_rules ); ?></span>
+						<span class="wpsus-stat__label"><?php esc_html_e( 'Active Rules', 'wp-sheets-universal-sync' ); ?></span>
+						<span class="wpsus-stat__sub">
+							<?php
+							echo esc_html(
+								sprintf(
+									/* translators: %d: total rules. */
+									__( '%d rule(s) saved', 'wp-sheets-universal-sync' ),
+									count( $rules )
+								)
+							);
+							?>
+						</span>
+					</div>
+				</div>
+
+				<div class="wpsus-stat wpsus-stat--green">
+					<span class="wpsus-stat__icon"><?php $this->icon( 'check' ); ?></span>
+					<div class="wpsus-stat__body">
+						<span class="wpsus-stat__num"><?php echo esc_html( (string) $counts['success'] ); ?></span>
+						<span class="wpsus-stat__label"><?php esc_html_e( 'Successful Rows', 'wp-sheets-universal-sync' ); ?></span>
+						<span class="wpsus-stat__sub"><?php esc_html_e( 'Logged as success', 'wp-sheets-universal-sync' ); ?></span>
+					</div>
+				</div>
+
+				<div class="wpsus-stat wpsus-stat--red">
+					<span class="wpsus-stat__icon"><?php $this->icon( 'alert' ); ?></span>
+					<div class="wpsus-stat__body">
+						<span class="wpsus-stat__num"><?php echo esc_html( (string) $counts['failed'] ); ?></span>
+						<span class="wpsus-stat__label"><?php esc_html_e( 'Errors', 'wp-sheets-universal-sync' ); ?></span>
+						<span class="wpsus-stat__sub"><?php esc_html_e( 'Check Sync Logs', 'wp-sheets-universal-sync' ); ?></span>
+					</div>
+				</div>
+
+				<div class="wpsus-stat wpsus-stat--violet">
+					<span class="wpsus-stat__icon"><?php $this->icon( 'wand' ); ?></span>
+					<div class="wpsus-stat__body">
+						<span class="wpsus-stat__num wpsus-stat__num--text"><?php echo $ai_ready ? esc_html__( 'Ready', 'wp-sheets-universal-sync' ) : esc_html__( 'Off', 'wp-sheets-universal-sync' ); ?></span>
+						<span class="wpsus-stat__label"><?php esc_html_e( 'AI Summary', 'wp-sheets-universal-sync' ); ?></span>
+						<span class="wpsus-stat__sub"><?php esc_html_e( 'Optional feature', 'wp-sheets-universal-sync' ); ?></span>
+					</div>
+				</div>
+			</div>
+
+			<div class="wpsus-columns">
+				<div class="wpsus-card wpsus-card--flush">
+					<div class="wpsus-card__head">
+						<h2><?php esc_html_e( 'Recent Logs', 'wp-sheets-universal-sync' ); ?></h2>
+						<a class="wpsus-link" href="<?php echo esc_url( $logs_url ); ?>"><?php esc_html_e( 'View All', 'wp-sheets-universal-sync' ); ?> &rarr;</a>
+					</div>
+
+					<?php if ( empty( $recent ) ) : ?>
+						<div class="wpsus-empty-state">
+							<span class="wpsus-empty-state__icon"><?php $this->icon( 'activity' ); ?></span>
+							<strong><?php esc_html_e( 'No log entries yet.', 'wp-sheets-universal-sync' ); ?></strong>
+							<span><?php esc_html_e( 'Send a test row or submit a form to see entries here.', 'wp-sheets-universal-sync' ); ?></span>
+						</div>
+					<?php else : ?>
+						<div class="wpsus-table-wrap">
+							<table class="wpsus-table wpsus-table--compact">
+								<thead>
+									<tr>
+										<th><?php esc_html_e( 'Time', 'wp-sheets-universal-sync' ); ?></th>
+										<th><?php esc_html_e( 'Source', 'wp-sheets-universal-sync' ); ?></th>
+										<th><?php esc_html_e( 'Event', 'wp-sheets-universal-sync' ); ?></th>
+										<th><?php esc_html_e( 'Status', 'wp-sheets-universal-sync' ); ?></th>
+										<th><?php esc_html_e( 'Message', 'wp-sheets-universal-sync' ); ?></th>
+									</tr>
+								</thead>
+								<tbody>
+									<?php foreach ( $recent as $log ) : ?>
+										<?php
+										$log_source = isset( $log->source ) ? (string) $log->source : 'sheets';
+										$log_msg    = isset( $log->message ) ? (string) $log->message : '';
+										if ( function_exists( 'mb_strimwidth' ) ) {
+											$log_msg = mb_strimwidth( $log_msg, 0, 90, '…' );
+										} elseif ( strlen( $log_msg ) > 90 ) {
+											$log_msg = substr( $log_msg, 0, 89 ) . '…';
+										}
+										$event = (string) $log->form_title;
+										if ( '' !== (string) $log->form_id ) {
+											$event .= ' (#' . (string) $log->form_id . ')';
+										}
+										?>
+										<tr>
+											<td class="wpsus-nowrap"><?php echo esc_html( get_date_from_gmt( (string) $log->created_at, 'M j, Y H:i' ) ); ?></td>
+											<td><span class="wpsus-source wpsus-source--<?php echo esc_attr( $log_source ); ?>"><?php echo esc_html( WPSUS_Sync_Log::source_label( $log_source ) ); ?></span></td>
+											<td><?php echo esc_html( $event ); ?></td>
+											<td><span class="wpsus-status wpsus-status--<?php echo esc_attr( (string) $log->status ); ?>"><?php echo esc_html( 'success' === $log->status ? __( 'Success', 'wp-sheets-universal-sync' ) : __( 'Failed', 'wp-sheets-universal-sync' ) ); ?></span></td>
+											<td class="wpsus-log-message"><?php echo esc_html( $log_msg ); ?></td>
+										</tr>
+									<?php endforeach; ?>
+								</tbody>
+							</table>
+						</div>
+					<?php endif; ?>
+				</div>
+
+				<div class="wpsus-card wpsus-card--side">
+					<h2><?php esc_html_e( 'Quick Actions', 'wp-sheets-universal-sync' ); ?></h2>
+					<a class="wpsus-linkrow" href="<?php echo esc_url( $settings_url ); ?>">
+						<span class="wpsus-linkrow__icon"><?php $this->icon( 'plug' ); ?></span>
+						<span><strong><?php esc_html_e( 'Connection & Test', 'wp-sheets-universal-sync' ); ?></strong><small><?php esc_html_e( 'Change mode or send a test row', 'wp-sheets-universal-sync' ); ?></small></span>
+					</a>
+					<a class="wpsus-linkrow" href="<?php echo esc_url( $rules_url ); ?>">
+						<span class="wpsus-linkrow__icon"><?php $this->icon( 'list' ); ?></span>
+						<span><strong><?php esc_html_e( 'Sync Rules', 'wp-sheets-universal-sync' ); ?></strong><small><?php esc_html_e( 'Map forms to sheets', 'wp-sheets-universal-sync' ); ?></small></span>
+					</a>
+					<a class="wpsus-linkrow" href="<?php echo esc_url( $logs_url ); ?>">
+						<span class="wpsus-linkrow__icon"><?php $this->icon( 'activity' ); ?></span>
+						<span><strong><?php esc_html_e( 'Sync Logs', 'wp-sheets-universal-sync' ); ?></strong><small><?php esc_html_e( 'Errors from every source', 'wp-sheets-universal-sync' ); ?></small></span>
+					</a>
+					<a class="wpsus-linkrow" href="<?php echo esc_url( $help_url ); ?>">
+						<span class="wpsus-linkrow__icon"><?php $this->icon( 'help' ); ?></span>
+						<span><strong><?php esc_html_e( 'Setup Help', 'wp-sheets-universal-sync' ); ?></strong><small><?php esc_html_e( 'Step-by-step guides and field keys', 'wp-sheets-universal-sync' ); ?></small></span>
+					</a>
+					<a class="wpsus-linkrow" href="<?php echo esc_url( $wizard_url ); ?>">
+						<span class="wpsus-linkrow__icon"><?php $this->icon( 'wand' ); ?></span>
+						<span><strong><?php esc_html_e( 'Setup Wizard', 'wp-sheets-universal-sync' ); ?></strong><small><?php esc_html_e( 'Run the guided setup again', 'wp-sheets-universal-sync' ); ?></small></span>
+					</a>
+				</div>
+			</div>
+		</div>
+		<?php
+	}
+
+	/* ---------------------------------------------------------------------
+	 * Sync Rules page
+	 * ----------------------------------------------------------------- */
+
+	/**
+	 * Render the rules page.
+	 *
+	 * @return void
+	 */
+	public function render_rules_page() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+
+		$rules  = get_option( WPSUS_Settings::RULES_OPTION, array() );
+		$rules  = is_array( $rules ) ? $rules : array();
+		$notice = isset( $_GET['wpsus_notice'] ) ? sanitize_key( wp_unslash( $_GET['wpsus_notice'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display only.
+		?>
+		<div class="wrap wpsus-app">
+			<?php $this->render_topbar( WPSUS_Settings::RULES_SLUG ); ?>
+			<?php $this->page_head( __( 'Sync Rules', 'wp-sheets-universal-sync' ), __( 'When a form sends a submission, append one row to this sheet.', 'wp-sheets-universal-sync' ) ); ?>
+			<?php $this->render_notices( $notice ); ?>
+
+			<div class="wpsus-card">
+				<div class="wpsus-tip">
+					<?php $this->icon( 'help' ); ?>
+					<span>
+						<?php esc_html_e( 'Use * in Form ID to match every form from the provider, or separate IDs with commas. Leave the mapping empty to send every field in its own column.', 'wp-sheets-universal-sync' ); ?>
+						<a href="<?php echo esc_url( $this->page_url( WPSUS_Settings::HELP_SLUG ) ); ?>"><?php esc_html_e( 'See field keys in Help', 'wp-sheets-universal-sync' ); ?></a>
+					</span>
+				</div>
+
+				<form method="post" action="">
+					<?php wp_nonce_field( 'wpsus_save_rules', 'wpsus_rules_nonce' ); ?>
+					<div id="wpsus-rules-container">
+						<?php
+						if ( empty( $rules ) ) {
+							echo '<div class="wpsus-empty-state"><span class="wpsus-empty-state__icon">' . $this->icon( 'list' ) . '</span><strong>' . esc_html__( 'No rules yet.', 'wp-sheets-universal-sync' ) . '</strong><span>' . esc_html__( 'Click "Add Rule" to create your first sync rule.', 'wp-sheets-universal-sync' ) . '</span></div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- icon markup is a fixed SVG.
+						}
+						foreach ( $rules as $index => $rule ) {
+							if ( is_array( $rule ) ) {
+								$this->render_rule( $rule, $index );
+							}
+						}
+						?>
+					</div>
+					<div class="wpsus-form-actions">
+						<button type="button" class="wpsus-btn wpsus-btn--soft" id="wpsus-add-rule"><?php esc_html_e( '+ Add Rule', 'wp-sheets-universal-sync' ); ?></button>
+						<button type="submit" name="wpsus_save_rules" value="1" class="wpsus-btn wpsus-btn--primary"><?php esc_html_e( 'Save Sync Rules', 'wp-sheets-universal-sync' ); ?></button>
+					</div>
+				</form>
+
+				<template id="wpsus-rule-template">
+					<?php $this->render_rule( array( 'enabled' => 1, 'include_timestamp' => 1, 'include_page_url' => 1, 'include_form_source' => 1 ), '__RULE__' ); ?>
+				</template>
+				<template id="wpsus-map-template">
+					<?php $this->render_map_row( '__RULE__', '__MAP__', '', '' ); ?>
+				</template>
+			</div>
+		</div>
+		<?php
+	}
+
+	/**
+	 * Render one rule block.
+	 *
+	 * @param array      $rule  Rule data.
+	 * @param string|int $index Rule index (or template placeholder).
+	 * @return void
+	 */
+	private function render_rule( array $rule, $index ) {
+		$provider  = isset( $rule['provider'] ) ? (string) $rule['provider'] : '';
+		$form_id   = isset( $rule['form_id'] ) ? (string) $rule['form_id'] : '';
+		$sheet_id  = isset( $rule['spreadsheet_id'] ) ? (string) $rule['spreadsheet_id'] : '';
+		$sheet     = isset( $rule['sheet_name'] ) ? (string) $rule['sheet_name'] : '';
+		$mapping   = isset( $rule['mapping'] ) && is_array( $rule['mapping'] ) ? $rule['mapping'] : array();
+		$base_name = 'wpsus_rules[rules][' . $index . ']';
+		// One blank mapping row is rendered when the rule has no mapping yet.
+		$next_map = empty( $mapping ) ? 1 : count( $mapping );
+		?>
+		<div class="wpsus-rule" data-rule-index="<?php echo esc_attr( (string) $index ); ?>">
+			<div class="wpsus-rule__head">
+				<span class="wpsus-rule__badge"><?php $this->icon( 'list' ); ?><?php esc_html_e( 'Rule', 'wp-sheets-universal-sync' ); ?></span>
+				<label class="wpsus-switch">
+					<input type="checkbox" name="<?php echo esc_attr( $base_name ); ?>[enabled]" value="1" <?php checked( ! empty( $rule['enabled'] ) ); ?> />
+					<span class="wpsus-switch__track" aria-hidden="true"></span>
+					<span><?php esc_html_e( 'Enabled', 'wp-sheets-universal-sync' ); ?></span>
+				</label>
+				<button type="button" class="wpsus-remove-rule" aria-label="<?php esc_attr_e( 'Remove rule', 'wp-sheets-universal-sync' ); ?>"><?php esc_html_e( 'Remove rule', 'wp-sheets-universal-sync' ); ?></button>
+			</div>
+
+			<div class="wpsus-grid">
+				<label>
+					<span><?php esc_html_e( 'Form provider', 'wp-sheets-universal-sync' ); ?></span>
+					<select name="<?php echo esc_attr( $base_name ); ?>[provider]" class="wpsus-provider-select">
+						<option value=""><?php esc_html_e( '— Select provider —', 'wp-sheets-universal-sync' ); ?></option>
+						<?php foreach ( $this->manager->get_provider_choices() as $slug => $label ) : ?>
+							<option value="<?php echo esc_attr( $slug ); ?>" <?php selected( $provider, $slug ); ?>><?php echo esc_html( $label ); ?></option>
+						<?php endforeach; ?>
+					</select>
+				</label>
+
+				<label>
+					<span><?php esc_html_e( 'Form ID (* = all forms)', 'wp-sheets-universal-sync' ); ?></span>
+					<input type="text" name="<?php echo esc_attr( $base_name ); ?>[form_id]" value="<?php echo esc_attr( $form_id ); ?>" placeholder="*" />
+				</label>
+
+				<label>
+					<span><?php esc_html_e( 'Google Spreadsheet ID', 'wp-sheets-universal-sync' ); ?></span>
+					<input type="text" class="code" name="<?php echo esc_attr( $base_name ); ?>[spreadsheet_id]" value="<?php echo esc_attr( $sheet_id ); ?>" />
+				</label>
+
+				<label>
+					<span><?php esc_html_e( 'Sheet / Tab name', 'wp-sheets-universal-sync' ); ?></span>
+					<input type="text" name="<?php echo esc_attr( $base_name ); ?>[sheet_name]" value="<?php echo esc_attr( $sheet ); ?>" placeholder="Sheet1" />
+				</label>
+			</div>
+
+			<div class="wpsus-checkboxes">
+				<label>
+					<input type="checkbox" name="<?php echo esc_attr( $base_name ); ?>[include_timestamp]" value="1" <?php checked( ! empty( $rule['include_timestamp'] ) ); ?> />
+					<?php esc_html_e( 'Add Timestamp column', 'wp-sheets-universal-sync' ); ?>
+				</label>
+				<label>
+					<input type="checkbox" name="<?php echo esc_attr( $base_name ); ?>[include_page_url]" value="1" <?php checked( ! empty( $rule['include_page_url'] ) ); ?> />
+					<?php esc_html_e( 'Add Page URL column', 'wp-sheets-universal-sync' ); ?>
+				</label>
+				<label>
+					<input type="checkbox" name="<?php echo esc_attr( $base_name ); ?>[include_form_source]" value="1" <?php checked( ! empty( $rule['include_form_source'] ) ); ?> />
+					<?php esc_html_e( 'Add Form Source column', 'wp-sheets-universal-sync' ); ?>
+				</label>
+				<label>
+					<input type="checkbox" name="<?php echo esc_attr( $base_name ); ?>[include_ai_summary]" value="1" <?php checked( ! empty( $rule['include_ai_summary'] ) ); ?> />
+					<?php esc_html_e( 'Add AI Summary column (needs AI settings)', 'wp-sheets-universal-sync' ); ?>
+				</label>
+			</div>
+
+			<div class="wpsus-mapping">
+				<div class="wpsus-mapping__title"><?php esc_html_e( 'Field Mapping (Form Field Key → Google Sheet Column Header)', 'wp-sheets-universal-sync' ); ?></div>
+				<div class="wpsus-mapping-rows" data-next-map="<?php echo esc_attr( (string) $next_map ); ?>">
+					<?php
+					if ( empty( $mapping ) ) {
+						$this->render_map_row( $index, 0, '', '' );
+					} else {
+						foreach ( $mapping as $map_index => $map ) {
+							$this->render_map_row( $index, $map_index, isset( $map['source'] ) ? $map['source'] : '', isset( $map['target'] ) ? $map['target'] : '' );
+						}
+					}
+					?>
+				</div>
+				<button type="button" class="wpsus-btn wpsus-btn--soft wpsus-btn--sm wpsus-add-map"><?php esc_html_e( '+ Add Mapping', 'wp-sheets-universal-sync' ); ?></button>
+			</div>
+		</div>
+		<?php
+	}
+
+	/**
+	 * Render one mapping row.
+	 *
+	 * @param string|int $rule_index Rule index or placeholder.
+	 * @param string|int $map_index  Map index or placeholder.
+	 * @param string     $source     Source field key.
+	 * @param string     $target     Target column header.
+	 * @return void
+	 */
+	private function render_map_row( $rule_index, $map_index, $source, $target ) {
+		$name = 'wpsus_rules[rules][' . $rule_index . '][mapping][' . $map_index . ']';
+		?>
+		<div class="wpsus-map-row">
+			<input type="text" name="<?php echo esc_attr( $name ); ?>[source]" value="<?php echo esc_attr( (string) $source ); ?>" placeholder="your-name" aria-label="<?php esc_attr_e( 'Form field key', 'wp-sheets-universal-sync' ); ?>" />
+			<span class="wpsus-arrow" aria-hidden="true">&rarr;</span>
+			<input type="text" name="<?php echo esc_attr( $name ); ?>[target]" value="<?php echo esc_attr( (string) $target ); ?>" placeholder="Name" aria-label="<?php esc_attr_e( 'Column header', 'wp-sheets-universal-sync' ); ?>" />
+			<button type="button" class="wpsus-remove-map" aria-label="<?php esc_attr_e( 'Remove mapping row', 'wp-sheets-universal-sync' ); ?>">&times;</button>
+		</div>
+		<?php
+	}
+
+	/* ---------------------------------------------------------------------
+	 * Settings page
+	 * ----------------------------------------------------------------- */
+
+	/**
+	 * Render the settings page (connection, test and AI).
+	 *
+	 * @return void
+	 */
+	public function render_settings_page() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+
+		$rules         = get_option( WPSUS_Settings::RULES_OPTION, array() );
+		$rules         = is_array( $rules ) ? $rules : array();
+		$first_test_id = ! empty( $rules[0]['spreadsheet_id'] ) ? (string) $rules[0]['spreadsheet_id'] : '';
+		$first_test_tab = ! empty( $rules[0]['sheet_name'] ) ? (string) $rules[0]['sheet_name'] : '';
+		$logs_url      = $this->page_url( WPSUS_Settings::LOGS_SLUG );
+		?>
+		<div class="wrap wpsus-app">
+			<?php $this->render_topbar( WPSUS_Settings::PAGE_SLUG ); ?>
+			<?php $this->page_head( __( 'Settings', 'wp-sheets-universal-sync' ), __( 'Connect your Google Sheets account and optional AI summary.', 'wp-sheets-universal-sync' ) ); ?>
+
+			<?php settings_errors(); ?>
+
+			<div class="wpsus-card" id="wpsus-connection">
+				<div class="wpsus-card__head">
+					<div>
+						<h2><?php esc_html_e( 'Google Sheets Connection', 'wp-sheets-universal-sync' ); ?></h2>
+						<p><?php esc_html_e( 'Choose one mode. The plugin uses only the selected mode.', 'wp-sheets-universal-sync' ); ?></p>
+					</div>
+				</div>
+				<form method="post" action="options.php">
+					<?php
+					settings_fields( WPSUS_Settings::GROUP );
+					do_settings_sections( WPSUS_Settings::PAGE_SLUG );
+					?>
+					<div class="wpsus-form-actions">
+						<?php submit_button( __( 'Save Connection Settings', 'wp-sheets-universal-sync' ), 'primary wpsus-wpbutton', 'submit', false ); ?>
+					</div>
+				</form>
+			</div>
+
+			<div class="wpsus-card" id="wpsus-test">
+				<div class="wpsus-card__head">
+					<div>
+						<h2><?php esc_html_e( 'Test Connection', 'wp-sheets-universal-sync' ); ?></h2>
+						<p><?php esc_html_e( 'Send one test row with the saved connection settings. The tab must already exist. This writes one row to the sheet and one entry under "Test" in Sync Logs.', 'wp-sheets-universal-sync' ); ?></p>
+					</div>
+				</div>
+				<div class="wpsus-test-row">
+					<label>
+						<span><?php esc_html_e( 'Spreadsheet ID', 'wp-sheets-universal-sync' ); ?></span>
+						<input type="text" id="wpsus-test-spreadsheet-id" class="code" value="<?php echo esc_attr( $first_test_id ); ?>" placeholder="<?php esc_attr_e( 'From your first rule', 'wp-sheets-universal-sync' ); ?>" />
+					</label>
+					<label>
+						<span><?php esc_html_e( 'Sheet / Tab name', 'wp-sheets-universal-sync' ); ?></span>
+						<input type="text" id="wpsus-test-sheet-name" value="<?php echo esc_attr( $first_test_tab ); ?>" placeholder="Sheet1" />
+					</label>
+					<button type="button" class="wpsus-btn wpsus-btn--primary" id="wpsus-test-button"><?php esc_html_e( 'Send Test Row', 'wp-sheets-universal-sync' ); ?></button>
+				</div>
+				<div id="wpsus-test-result" class="wpsus-test-result" role="status" aria-live="polite"></div>
+				<p class="description">
+					<a href="<?php echo esc_url( $logs_url ); ?>"><?php esc_html_e( 'Open Sync Logs after the test', 'wp-sheets-universal-sync' ); ?></a>
+				</p>
+			</div>
+
+			<?php $this->render_ai_card(); ?>
+		</div>
+		<?php
+	}
+
+	/**
+	 * Render the AI settings card (separate options group, manual fields).
+	 *
+	 * @return void
+	 */
+	private function render_ai_card() {
+		$ai       = WPSUS_AI::get_settings();
+		$has_key  = '' !== trim( (string) $ai['api_key'] );
+		$endpoint = (string) $ai['endpoint'];
+		$model    = (string) $ai['model'];
+		?>
+		<div class="wpsus-card" id="wpsus-ai">
+			<div class="wpsus-card__head">
+				<div>
+					<h2><?php esc_html_e( 'AI Summary (Optional)', 'wp-sheets-universal-sync' ); ?></h2>
+					<p><?php esc_html_e( 'Turn this on to add a short AI summary column to synced rows. Enter a rule, tick "Add AI Summary column", and save the rule. The AI feature is off by default. When it is on, the form field values of that submission are sent to the AI provider you configure here.', 'wp-sheets-universal-sync' ); ?></p>
+				</div>
+			</div>
+			<div class="wpsus-tip">
+				<?php $this->icon( 'shield' ); ?>
+				<span><?php esc_html_e( 'Use any OpenAI-compatible chat completions endpoint. If the AI call fails, the plugin logs the error under "AI" and still sends the row without a summary. The API key is never written to the logs.', 'wp-sheets-universal-sync' ); ?></span>
+			</div>
+			<form method="post" action="options.php">
+				<?php settings_fields( WPSUS_AI::GROUP ); ?>
+				<table class="form-table wpsus-formtable" role="presentation">
+					<tr>
+						<th scope="row"><?php esc_html_e( 'AI summary', 'wp-sheets-universal-sync' ); ?></th>
+						<td>
+							<label class="wpsus-switch">
+								<input type="checkbox" name="<?php echo esc_attr( WPSUS_AI::OPTION ); ?>[enabled]" value="1" <?php checked( ! empty( $ai['enabled'] ) ); ?> />
+								<span class="wpsus-switch__track" aria-hidden="true"></span>
+								<span><?php esc_html_e( 'Enable AI summary for rules that ask for it', 'wp-sheets-universal-sync' ); ?></span>
+							</label>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><label for="wpsus-ai-endpoint"><?php esc_html_e( 'API endpoint', 'wp-sheets-universal-sync' ); ?></label></th>
+						<td>
+							<input type="url" id="wpsus-ai-endpoint" class="regular-text code" name="<?php echo esc_attr( WPSUS_AI::OPTION ); ?>[endpoint]" value="<?php echo esc_attr( $endpoint ); ?>" placeholder="https://api.openai.com/v1/chat/completions" />
+							<p class="description"><?php esc_html_e( 'Full https URL of the chat completions endpoint.', 'wp-sheets-universal-sync' ); ?></p>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><label for="wpsus-ai-model"><?php esc_html_e( 'Model', 'wp-sheets-universal-sync' ); ?></label></th>
+						<td>
+							<input type="text" id="wpsus-ai-model" class="regular-text" name="<?php echo esc_attr( WPSUS_AI::OPTION ); ?>[model]" value="<?php echo esc_attr( $model ); ?>" placeholder="gpt-4o-mini" />
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><label for="wpsus-ai-key"><?php esc_html_e( 'API key', 'wp-sheets-universal-sync' ); ?></label></th>
+						<td>
+							<input type="password" id="wpsus-ai-key" class="regular-text" name="<?php echo esc_attr( WPSUS_AI::OPTION ); ?>[api_key]" value="" autocomplete="new-password" spellcheck="false" placeholder="<?php echo $has_key ? esc_attr__( 'A key is saved. Leave blank to keep it.', 'wp-sheets-universal-sync' ) : esc_attr__( 'Paste your AI API key', 'wp-sheets-universal-sync' ); ?>" />
+							<?php if ( $has_key ) : ?>
+								<p>
+									<label>
+										<input type="checkbox" name="<?php echo esc_attr( WPSUS_AI::OPTION ); ?>[clear_key]" value="1" />
+										<?php esc_html_e( 'Remove the saved API key', 'wp-sheets-universal-sync' ); ?>
+									</label>
+								</p>
+							<?php endif; ?>
+							<p class="description"><?php esc_html_e( 'The saved key is hidden. Leave the field blank to keep it.', 'wp-sheets-universal-sync' ); ?></p>
+						</td>
+					</tr>
+				</table>
+				<div class="wpsus-form-actions">
+					<?php submit_button( __( 'Save AI Settings', 'wp-sheets-universal-sync' ), 'primary wpsus-wpbutton', 'submit', false ); ?>
+				</div>
+			</form>
+		</div>
+		<?php
+	}
+
+	/* ---------------------------------------------------------------------
+	 * Help page
+	 * ----------------------------------------------------------------- */
+
+	/**
+	 * Render the help page.
+	 *
+	 * @return void
+	 */
+	public function render_help_page() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+
+		$script = "function doPost(e) {\n"
+			. "  try {\n"
+			. "    var data = JSON.parse(e.postData.contents);\n"
+			. "    var ss = SpreadsheetApp.openById(data.spreadsheet_id);\n"
+			. "    var sheet = ss.getSheetByName(data.sheet_name);\n"
+			. "    if (!sheet) { sheet = ss.insertSheet(data.sheet_name); }\n"
+			. "    sheet.appendRow(data.values);\n"
+			. "    return ContentService.createTextOutput(JSON.stringify({ success: true }))\n"
+			. "      .setMimeType(ContentService.MimeType.JSON);\n"
+			. "  } catch (err) {\n"
+			. "    return ContentService.createTextOutput(JSON.stringify({ success: false, message: err.message }))\n"
+			. "      .setMimeType(ContentService.MimeType.JSON);\n"
+			. "  }\n"
+			. "}";
+		?>
+		<div class="wrap wpsus-app">
+			<?php $this->render_topbar( WPSUS_Settings::HELP_SLUG ); ?>
+			<?php
+			$this->page_head(
+				__( 'Help', 'wp-sheets-universal-sync' ),
+				__( 'Setup guides, test option help, field keys and logs info.', 'wp-sheets-universal-sync' ),
+				array(
+					array( __( 'Run Setup Wizard', 'wp-sheets-universal-sync' ), $this->page_url( WPSUS_Settings::WIZARD_SLUG, array( 'step' => 1 ) ), 'primary' ),
+				)
+			);
+			?>
+
+			<div class="wpsus-card wpsus-help-card">
+				<details class="wpsus-help" open>
+					<summary><?php esc_html_e( 'Quick start (5 steps)', 'wp-sheets-universal-sync' ); ?></summary>
+					<ol>
+						<li><?php esc_html_e( 'Open Settings and pick one connection mode. Save it.', 'wp-sheets-universal-sync' ); ?></li>
+						<li><?php esc_html_e( 'Open Sync Rules and add a rule: choose the form plugin, form ID, Spreadsheet ID and tab name.', 'wp-sheets-universal-sync' ); ?></li>
+						<li><?php esc_html_e( 'Optional: add field mapping rows (form field key → column header). Leave mapping empty to send every field.', 'wp-sheets-universal-sync' ); ?></li>
+						<li><?php esc_html_e( 'Click "Send Test Row" to write one test row to your sheet.', 'wp-sheets-universal-sync' ); ?></li>
+						<li><?php esc_html_e( 'Submit a real form, then open Sync Logs to see the result and any errors.', 'wp-sheets-universal-sync' ); ?></li>
+					</ol>
+				</details>
+
+				<details class="wpsus-help">
+					<summary><?php esc_html_e( 'Mode A: Apps Script Webhook URL', 'wp-sheets-universal-sync' ); ?></summary>
+					<ol>
+						<li><?php esc_html_e( 'Open script.google.com and create a new project.', 'wp-sheets-universal-sync' ); ?></li>
+						<li>
+							<?php esc_html_e( 'Paste this script in Code.gs:', 'wp-sheets-universal-sync' ); ?>
+							<div class="wpsus-code">
+								<button type="button" class="wpsus-btn wpsus-btn--soft wpsus-btn--sm wpsus-copy" data-target="wpsus-apps-script"><?php esc_html_e( 'Copy script', 'wp-sheets-universal-sync' ); ?></button>
+								<pre id="wpsus-apps-script"><?php echo esc_html( $script ); ?></pre>
+							</div>
+						</li>
+						<li><?php esc_html_e( 'Click Deploy → New deployment → Web app. Set "Execute as: Me" and "Who has access: Anyone". Deploy.', 'wp-sheets-universal-sync' ); ?></li>
+						<li><?php esc_html_e( 'Copy the Web App URL (ends with /exec), paste it in Settings, choose "Apps Script Webhook URL", and save.', 'wp-sheets-universal-sync' ); ?></li>
+					</ol>
+				</details>
+
+				<details class="wpsus-help">
+					<summary><?php esc_html_e( 'Mode B: Service Account JSON (direct Google Sheets API)', 'wp-sheets-universal-sync' ); ?></summary>
+					<ol>
+						<li><?php esc_html_e( 'Open console.cloud.google.com and select your project.', 'wp-sheets-universal-sync' ); ?></li>
+						<li><?php esc_html_e( 'Go to APIs & Services → Library, search "Google Sheets API", and click Enable.', 'wp-sheets-universal-sync' ); ?></li>
+						<li><?php esc_html_e( 'Go to IAM & Admin → Service Accounts, create a service account, then open it: Keys → Add key → Create new key → JSON.', 'wp-sheets-universal-sync' ); ?></li>
+						<li><?php esc_html_e( 'Open your Google Sheet, click Share, and add the service account email (client_email in the JSON) as Editor.', 'wp-sheets-universal-sync' ); ?></li>
+						<li><?php esc_html_e( 'Paste the whole JSON in Settings, choose "Service Account JSON", and save.', 'wp-sheets-universal-sync' ); ?></li>
+					</ol>
+				</details>
+
+				<details class="wpsus-help">
+					<summary><?php esc_html_e( 'How to use the test option', 'wp-sheets-universal-sync' ); ?></summary>
+					<ul>
+						<li><?php esc_html_e( 'Save the connection settings first. The test uses the saved settings.', 'wp-sheets-universal-sync' ); ?></li>
+						<li><?php esc_html_e( 'The test panel fills the Spreadsheet ID and tab from your first rule. You can change them.', 'wp-sheets-universal-sync' ); ?></li>
+						<li><?php esc_html_e( 'Click "Send Test Row". The plugin writes one row ("WPSUS Test Row", time, "Connection OK", site URL) and adds a "Test" entry in Sync Logs.', 'wp-sheets-universal-sync' ); ?></li>
+						<li><?php esc_html_e( 'If the test fails, the error message shows here and in Sync Logs. Fix the cause and test again.', 'wp-sheets-universal-sync' ); ?></li>
+					</ul>
+				</details>
+
+				<details class="wpsus-help">
+					<summary><?php esc_html_e( 'Field keys and mapping', 'wp-sheets-universal-sync' ); ?></summary>
+					<ul>
+						<li><?php esc_html_e( 'Contact Form 7: use the field tag name, for example your-name.', 'wp-sheets-universal-sync' ); ?></li>
+						<li><?php esc_html_e( 'Elementor Pro Forms: use the field custom ID.', 'wp-sheets-universal-sync' ); ?></li>
+						<li><?php esc_html_e( 'WPForms: use the field ID number. Gravity Forms: use the field ID number. Ninja Forms: use the field key.', 'wp-sheets-universal-sync' ); ?></li>
+						<li><?php esc_html_e( 'Use * in Form ID to match every form from that provider, or separate IDs with commas.', 'wp-sheets-universal-sync' ); ?></li>
+						<li><?php esc_html_e( 'Leave the mapping empty to send every field in its own column.', 'wp-sheets-universal-sync' ); ?></li>
+					</ul>
+				</details>
+
+				<details class="wpsus-help">
+					<summary><?php esc_html_e( 'Logs, error sources and signatures', 'wp-sheets-universal-sync' ); ?></summary>
+					<ul>
+						<li><?php esc_html_e( 'Sync Logs shows errors from Google Sheets, forms, Email / SMTP, the plugin, AI, security and WordPress.', 'wp-sheets-universal-sync' ); ?></li>
+						<li><?php esc_html_e( 'Each log row has a SHA-256 signature (HMAC) made with a secret site key. Click "Verify signatures" to check that nobody changed the log rows.', 'wp-sheets-universal-sync' ); ?></li>
+						<li><?php esc_html_e( 'A failed sync or email never stops the visitor from submitting a form.', 'wp-sheets-universal-sync' ); ?></li>
+					</ul>
+				</details>
+
+				<details class="wpsus-help">
+					<summary><?php esc_html_e( 'AI summary option', 'wp-sheets-universal-sync' ); ?></summary>
+					<ul>
+						<li><?php esc_html_e( 'Open Settings → AI Summary. Add the endpoint, model and API key. Turn it on.', 'wp-sheets-universal-sync' ); ?></li>
+						<li><?php esc_html_e( 'In a Sync Rule, tick "Add AI Summary column" and save.', 'wp-sheets-universal-sync' ); ?></li>
+						<li><?php esc_html_e( 'The last column of each synced row then holds a short AI text about that submission.', 'wp-sheets-universal-sync' ); ?></li>
+					</ul>
+				</details>
+			</div>
+		</div>
+		<?php
+	}
+
+	/* ---------------------------------------------------------------------
+	 * Logs page
+	 * ----------------------------------------------------------------- */
+
+	/**
+	 * Render the log viewer page.
+	 *
+	 * @return void
+	 */
+	public function render_logs_page() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+
+		$labels = WPSUS_Sync_Log::get_source_labels();
+		$filter = isset( $_GET['source'] ) ? sanitize_key( wp_unslash( $_GET['source'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display filter only.
+		$filter = isset( $labels[ $filter ] ) ? $filter : '';
+		$logs   = WPSUS_Sync_Log::get_logs( 200, $filter );
+		$counts = WPSUS_Sync_Log::count_by_source();
+		$notice = isset( $_GET['wpsus_notice'] ) ? sanitize_key( wp_unslash( $_GET['wpsus_notice'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display only.
+		$base   = $this->page_url( WPSUS_Settings::LOGS_SLUG );
+		?>
+		<div class="wrap wpsus-app">
+			<?php $this->render_topbar( WPSUS_Settings::LOGS_SLUG ); ?>
+			<?php $this->page_head( __( 'Sync Logs', 'wp-sheets-universal-sync' ), __( 'Errors from Google Sheets, forms, Email / SMTP, the plugin, AI, security and WordPress.', 'wp-sheets-universal-sync' ) ); ?>
+
+			<?php if ( 'logs_cleared' === $notice ) : ?>
+				<div class="wpsus-alert wpsus-alert--success" role="status"><p><?php esc_html_e( 'Logs cleared.', 'wp-sheets-universal-sync' ); ?></p></div>
+			<?php elseif ( 'logs_verified' === $notice ) : ?>
+				<?php
+				$total   = isset( $_GET['wpsus_total'] ) ? absint( $_GET['wpsus_total'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display only.
+				$valid   = isset( $_GET['wpsus_valid'] ) ? absint( $_GET['wpsus_valid'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display only.
+				$invalid = isset( $_GET['wpsus_invalid'] ) ? absint( $_GET['wpsus_invalid'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display only.
+				$bad_ids = isset( $_GET['wpsus_bad'] ) ? preg_replace( '/[^0-9,]/', '', wp_unslash( $_GET['wpsus_bad'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- digits and commas only.
+				?>
+				<?php if ( 0 === $invalid ) : ?>
+					<div class="wpsus-alert wpsus-alert--success" role="status">
+						<p>
+							<?php
+							echo esc_html(
+								sprintf(
+									/* translators: 1: valid rows, 2: total rows. */
+									__( 'All %2$d log entries passed the signature check. Valid: %1$d.', 'wp-sheets-universal-sync' ),
+									$valid,
+									$total
+								)
+							);
+							?>
+						</p>
+					</div>
+				<?php else : ?>
+					<div class="wpsus-alert wpsus-alert--error" role="alert">
+						<p>
+							<?php
+							echo esc_html(
+								sprintf(
+									/* translators: 1: invalid rows, 2: total rows. */
+									__( 'Warning: %1$d of %2$d log entries failed the signature check. They were changed outside the plugin.', 'wp-sheets-universal-sync' ),
+									$invalid,
+									$total
+								)
+							);
+							if ( '' !== $bad_ids ) {
+								echo ' ' . esc_html( sprintf( /* translators: %s: comma separated log IDs. */ __( 'Log IDs: %s', 'wp-sheets-universal-sync' ), $bad_ids ) );
+							}
+							?>
+						</p>
+					</div>
+				<?php endif; ?>
+			<?php endif; ?>
+
+			<div class="wpsus-log-toolbar">
+				<div class="wpsus-filters" role="navigation" aria-label="<?php esc_attr_e( 'Filter logs by source', 'wp-sheets-universal-sync' ); ?>">
+					<a class="wpsus-filter <?php echo '' === $filter ? 'is-active' : ''; ?>" href="<?php echo esc_url( $base ); ?>">
+						<?php esc_html_e( 'All', 'wp-sheets-universal-sync' ); ?>
+					</a>
+					<?php foreach ( $labels as $slug => $label ) : ?>
+						<a class="wpsus-filter <?php echo $filter === $slug ? 'is-active' : ''; ?>" href="<?php echo esc_url( add_query_arg( 'source', $slug, $base ) ); ?>">
+							<?php echo esc_html( $label ); ?>
+							<span class="wpsus-count"><?php echo esc_html( (string) ( isset( $counts[ $slug ] ) ? $counts[ $slug ] : 0 ) ); ?></span>
+						</a>
+					<?php endforeach; ?>
+				</div>
+				<form method="post" action="">
+					<?php wp_nonce_field( 'wpsus_verify_logs', 'wpsus_verify_logs_nonce' ); ?>
+					<button type="submit" name="wpsus_verify_logs" value="1" class="wpsus-btn wpsus-btn--soft">
+						<?php $this->icon( 'shield' ); ?>
+						<span><?php esc_html_e( 'Verify signatures', 'wp-sheets-universal-sync' ); ?></span>
+					</button>
+				</form>
+			</div>
+
+			<p class="wpsus-muted"><?php esc_html_e( 'The latest 200 log entries. Failed rows show the reason. Each row has a SHA-256 signature (HMAC) made with a secret site key. "Verify signatures" checks every saved row for changes.', 'wp-sheets-universal-sync' ); ?></p>
+
+			<div class="wpsus-card wpsus-card--flush">
+				<div class="wpsus-table-wrap">
+					<table class="wpsus-table wpsus-logs-table">
+						<thead>
+							<tr>
+								<th><?php esc_html_e( 'Time (site)', 'wp-sheets-universal-sync' ); ?></th>
+								<th><?php esc_html_e( 'Source', 'wp-sheets-universal-sync' ); ?></th>
+								<th><?php esc_html_e( 'Status', 'wp-sheets-universal-sync' ); ?></th>
+								<th><?php esc_html_e( 'Provider', 'wp-sheets-universal-sync' ); ?></th>
+								<th><?php esc_html_e( 'Form / Event', 'wp-sheets-universal-sync' ); ?></th>
+								<th><?php esc_html_e( 'Sheet', 'wp-sheets-universal-sync' ); ?></th>
+								<th><?php esc_html_e( 'Message', 'wp-sheets-universal-sync' ); ?></th>
+								<th><?php esc_html_e( 'Signature', 'wp-sheets-universal-sync' ); ?></th>
+							</tr>
+						</thead>
+						<tbody>
+							<?php if ( empty( $logs ) ) : ?>
+								<tr><td colspan="8"><?php esc_html_e( 'No log entries for this source yet.', 'wp-sheets-universal-sync' ); ?></td></tr>
+							<?php else : ?>
+								<?php foreach ( $logs as $log ) : ?>
+									<?php
+									$log_source = isset( $log->source ) ? (string) $log->source : 'sheets';
+									$log_hash   = isset( $log->hash ) ? (string) $log->hash : '';
+									$log_msg    = isset( $log->message ) ? (string) $log->message : '';
+									?>
+									<tr>
+										<td class="wpsus-nowrap"><?php echo esc_html( get_date_from_gmt( (string) $log->created_at, 'Y-m-d H:i:s' ) ); ?></td>
+										<td>
+											<span class="wpsus-source wpsus-source--<?php echo esc_attr( $log_source ); ?>">
+												<?php echo esc_html( WPSUS_Sync_Log::source_label( $log_source ) ); ?>
+											</span>
+										</td>
+										<td>
+											<span class="wpsus-status wpsus-status--<?php echo esc_attr( (string) $log->status ); ?>">
+												<?php echo esc_html( 'success' === $log->status ? __( 'Success', 'wp-sheets-universal-sync' ) : __( 'Failed', 'wp-sheets-universal-sync' ) ); ?>
+											</span>
+										</td>
+										<td><?php echo esc_html( (string) $log->form_provider ); ?></td>
+										<td>
+											<?php
+											echo esc_html( (string) $log->form_title );
+											if ( '' !== (string) $log->form_id ) {
+												echo ' (#' . esc_html( (string) $log->form_id ) . ')';
+											}
+											?>
+										</td>
+										<td>
+											<?php
+											echo esc_html( (string) $log->sheet_name );
+											if ( '' !== (string) $log->spreadsheet_id ) {
+												echo '<br /><code>' . esc_html( (string) $log->spreadsheet_id ) . '</code>';
+											}
+											?>
+										</td>
+										<td class="wpsus-log-message"><?php echo nl2br( esc_html( $log_msg ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped with esc_html before nl2br. ?></td>
+										<td>
+											<?php if ( '' !== $log_hash ) : ?>
+												<code class="wpsus-hash" title="<?php echo esc_attr( $log_hash ); ?>"><?php echo esc_html( substr( $log_hash, 0, 12 ) ); ?>…</code>
+											<?php else : ?>
+												<span class="wpsus-muted"><?php esc_html_e( 'Unsigned', 'wp-sheets-universal-sync' ); ?></span>
+											<?php endif; ?>
+										</td>
+									</tr>
+								<?php endforeach; ?>
+							<?php endif; ?>
+						</tbody>
+					</table>
+				</div>
+			</div>
+
+			<form method="post" action="" class="wpsus-clear-logs-form">
+				<?php wp_nonce_field( 'wpsus_clear_logs', 'wpsus_clear_logs_nonce' ); ?>
+				<button type="submit" name="wpsus_clear_logs" value="1" id="wpsus_clear_logs" class="wpsus-btn wpsus-btn--danger">
+					<?php esc_html_e( 'Clear Logs', 'wp-sheets-universal-sync' ); ?>
+				</button>
+			</form>
+		</div>
+		<?php
+	}
+
+	/* ---------------------------------------------------------------------
+	 * Setup Wizard page
+	 * ----------------------------------------------------------------- */
+
+	/**
+	 * Wizard step labels.
+	 *
+	 * @return array<int,string>
+	 */
+	private function wizard_step_labels() {
+		return array(
+			1 => __( 'Welcome', 'wp-sheets-universal-sync' ),
+			2 => __( 'Connection', 'wp-sheets-universal-sync' ),
+			3 => __( 'Test', 'wp-sheets-universal-sync' ),
+			4 => __( 'First rule', 'wp-sheets-universal-sync' ),
+			5 => __( 'AI', 'wp-sheets-universal-sync' ),
+			6 => __( 'Finish', 'wp-sheets-universal-sync' ),
+		);
+	}
+
+	/**
+	 * Render the setup wizard page.
+	 *
+	 * @return void
+	 */
+	public function render_wizard_page() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+
+		$requested = isset( $_GET['step'] ) ? absint( $_GET['step'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- step navigation only.
+		if ( $requested < 1 || $requested > self::WIZARD_STEPS ) {
+			$state     = self::wizard_state();
+			$requested = ! empty( $state['completed'] ) ? 1 : (int) $state['step'];
+			$requested = max( 1, min( self::WIZARD_STEPS, $requested ) );
+		}
+		$step   = $requested;
+		$errors = $this->pull_wizard_errors();
+		$labels = $this->wizard_step_labels();
+		?>
+		<div class="wrap wpsus-app wpsus-wizard">
+			<div class="wpsus-wizard__bar">
+				<div class="wpsus-brand">
+					<span class="wpsus-brand__logo" aria-hidden="true"><?php $this->icon( 'sheet' ); ?></span>
+					<span class="wpsus-brand__text">
+						<span class="wpsus-brand__name"><?php esc_html_e( 'Sheets Universal Sync Setup', 'wp-sheets-universal-sync' ); ?></span>
+						<span class="wpsus-brand__meta"><?php echo esc_html( sprintf( /* translators: 1: current step, 2: total steps. */ __( 'Step %1$d of %2$d', 'wp-sheets-universal-sync' ), $step, self::WIZARD_STEPS ) ); ?></span>
+					</span>
+				</div>
+				<form method="post" action="<?php echo esc_url( admin_url( 'admin.php' ) ); ?>">
+					<?php wp_nonce_field( 'wpsus_wizard', 'wpsus_wizard_nonce' ); ?>
+					<input type="hidden" name="wpsus_wizard_action" value="skip_all" />
+					<button type="submit" class="wpsus-btn wpsus-btn--ghost"><?php esc_html_e( 'Skip setup', 'wp-sheets-universal-sync' ); ?></button>
+				</form>
+			</div>
+
+			<ol class="wpsus-stepper" aria-label="<?php esc_attr_e( 'Setup steps', 'wp-sheets-universal-sync' ); ?>">
+				<?php foreach ( $labels as $number => $label ) : ?>
+					<li class="wpsus-stepper__item <?php echo $number === $step ? 'is-current' : ( $number < $step ? 'is-done' : '' ); ?>" <?php echo $number === $step ? 'aria-current="step"' : ''; ?>>
+						<span class="wpsus-stepper__dot"><?php echo $number < $step ? '&#10003;' : esc_html( (string) $number ); ?></span>
+						<span class="wpsus-stepper__label"><?php echo esc_html( $label ); ?></span>
+					</li>
+				<?php endforeach; ?>
+			</ol>
+
+			<div class="wpsus-wizard__card">
+				<?php if ( ! empty( $errors ) ) : ?>
+					<div class="wpsus-alert wpsus-alert--error" role="alert">
+						<?php foreach ( $errors as $error ) : ?>
+							<p><?php echo esc_html( $error ); ?></p>
+						<?php endforeach; ?>
+					</div>
+				<?php endif; ?>
+
+				<?php
+				switch ( $step ) {
+					case 1:
+						$this->render_wizard_step_welcome();
+						break;
+					case 2:
+						$this->render_wizard_step_connection();
+						break;
+					case 3:
+						$this->render_wizard_step_test();
+						break;
+					case 4:
+						$this->render_wizard_step_rule();
+						break;
+					case 5:
+						$this->render_wizard_step_ai();
+						break;
+					default:
+						$this->render_wizard_step_finish();
+						break;
+				}
+				?>
+			</div>
+
+			<p class="wpsus-wizard__foot">
+				<?php esc_html_e( 'You can change all settings later from the plugin pages.', 'wp-sheets-universal-sync' ); ?>
+			</p>
+		</div>
+		<?php
+	}
+
+	/**
+	 * Wizard form open with hidden fields.
+	 *
+	 * @param int   $step  Step number.
+	 * @param array $extra Extra hidden fields.
+	 * @return void
+	 */
+	private function wizard_form_open( $step, $extra = array() ) {
+		echo '<form method="post" action="' . esc_url( admin_url( 'admin.php' ) ) . '" class="wpsus-wizard__form">';
+		wp_nonce_field( 'wpsus_wizard', 'wpsus_wizard_nonce' );
+		echo '<input type="hidden" name="wpsus_wizard_action" value="step" />';
+		echo '<input type="hidden" name="wpsus_wizard_step" value="' . esc_attr( (string) $step ) . '" />';
+		foreach ( $extra as $key => $value ) {
+			echo '<input type="hidden" name="' . esc_attr( $key ) . '" value="' . esc_attr( $value ) . '" />';
+		}
+	}
+
+	/**
+	 * Wizard step 1: welcome.
+	 *
+	 * @return void
+	 */
+	private function render_wizard_step_welcome() {
+		?>
+		<div class="wpsus-wizard__head">
+			<span class="wpsus-wizard__badge"><?php $this->icon( 'wand' ); ?></span>
+			<h1><?php esc_html_e( 'Welcome to Sheets Universal Sync', 'wp-sheets-universal-sync' ); ?></h1>
+			<p><?php esc_html_e( 'This wizard helps you connect Google Sheets and sync your form submissions. It takes about 2 minutes.', 'wp-sheets-universal-sync' ); ?></p>
+		</div>
+
+		<ul class="wpsus-checklist">
+			<li><?php $this->icon( 'plug' ); ?><span><?php esc_html_e( 'Connect Google Sheets with Apps Script or a Service Account.', 'wp-sheets-universal-sync' ); ?></span></li>
+			<li><?php $this->icon( 'check' ); ?><span><?php esc_html_e( 'Send a test row to check the connection.', 'wp-sheets-universal-sync' ); ?></span></li>
+			<li><?php $this->icon( 'list' ); ?><span><?php esc_html_e( 'Create your first sync rule for a form.', 'wp-sheets-universal-sync' ); ?></span></li>
+			<li><?php $this->icon( 'shield' ); ?><span><?php esc_html_e( 'Optional: turn on AI summary and signed logs.', 'wp-sheets-universal-sync' ); ?></span></li>
+		</ul>
+
+		<?php $this->wizard_form_open( 1 ); ?>
+			<div class="wpsus-wizard__actions">
+				<button type="submit" class="wpsus-btn wpsus-btn--primary"><?php esc_html_e( 'Start Setup', 'wp-sheets-universal-sync' ); ?> &rarr;</button>
+				<button type="submit" name="wpsus_wizard_skip" value="1" class="wpsus-btn wpsus-btn--ghost"><?php esc_html_e( 'Skip wizard', 'wp-sheets-universal-sync' ); ?></button>
+			</div>
+		</form>
+		<?php
+	}
+
+	/**
+	 * Wizard step 2: connection.
+	 *
+	 * @return void
+	 */
+	private function render_wizard_step_connection() {
+		$settings = WPSUS_Settings::get_settings();
+		$mode     = (string) $settings['connection_mode'];
+		?>
+		<div class="wpsus-wizard__head">
+			<h1><?php esc_html_e( 'Connect Google Sheets', 'wp-sheets-universal-sync' ); ?></h1>
+			<p><?php esc_html_e( 'Pick one mode. The plugin uses only the selected mode.', 'wp-sheets-universal-sync' ); ?></p>
+		</div>
+
+		<?php $this->wizard_form_open( 2 ); ?>
+			<div class="wpsus-mode-grid">
+				<label class="wpsus-mode">
+					<input type="radio" name="wpsus_settings[connection_mode]" value="webhook" <?php checked( 'webhook', $mode ); ?> />
+					<span class="wpsus-mode__body">
+						<span class="wpsus-mode__title"><?php esc_html_e( 'Apps Script Webhook', 'wp-sheets-universal-sync' ); ?></span>
+						<span class="wpsus-mode__desc"><?php esc_html_e( 'Quick setup. Paste a small script in Google Apps Script and use the Web App URL.', 'wp-sheets-universal-sync' ); ?></span>
+					</span>
+				</label>
+				<label class="wpsus-mode">
+					<input type="radio" name="wpsus_settings[connection_mode]" value="service_account" <?php checked( 'service_account', $mode ); ?> />
+					<span class="wpsus-mode__body">
+						<span class="wpsus-mode__title"><?php esc_html_e( 'Service Account JSON', 'wp-sheets-universal-sync' ); ?></span>
+						<span class="wpsus-mode__desc"><?php esc_html_e( 'Direct Google Sheets API. Paste a service account key and share your sheet with its email.', 'wp-sheets-universal-sync' ); ?></span>
+					</span>
+				</label>
+			</div>
+
+			<div class="wpsus-field">
+				<label for="wpsus-wiz-webhook"><?php esc_html_e( 'Apps Script Web App URL (for Webhook mode)', 'wp-sheets-universal-sync' ); ?></label>
+				<input type="url" id="wpsus-wiz-webhook" class="code" name="wpsus_settings[webhook_url]" value="<?php echo esc_attr( (string) $settings['webhook_url'] ); ?>" placeholder="https://script.google.com/macros/s/.../exec" />
+				<p class="description"><?php esc_html_e( 'The URL must end with /exec. Need the script? Open Help → Mode A.', 'wp-sheets-universal-sync' ); ?></p>
+			</div>
+
+			<div class="wpsus-field">
+				<label for="wpsus-wiz-json"><?php esc_html_e( 'Service Account JSON (for Service Account mode)', 'wp-sheets-universal-sync' ); ?></label>
+				<textarea id="wpsus-wiz-json" class="code" rows="6" name="wpsus_settings[service_account_json]" autocomplete="off" spellcheck="false" placeholder='{"type":"service_account", ...}'><?php echo esc_textarea( (string) $settings['service_account_json'] ); ?></textarea>
+				<p class="description"><?php esc_html_e( 'Paste the full JSON key file. Share each target sheet with the client_email in the JSON (Editor access).', 'wp-sheets-universal-sync' ); ?></p>
+			</div>
+
+			<div class="wpsus-wizard__actions">
+				<a class="wpsus-btn wpsus-btn--ghost" href="<?php echo esc_url( $this->page_url( WPSUS_Settings::WIZARD_SLUG, array( 'step' => 1 ) ) ); ?>">&larr; <?php esc_html_e( 'Back', 'wp-sheets-universal-sync' ); ?></a>
+				<button type="submit" class="wpsus-btn wpsus-btn--primary"><?php esc_html_e( 'Save & Continue', 'wp-sheets-universal-sync' ); ?> &rarr;</button>
+			</div>
+		</form>
+		<?php
+	}
+
+	/**
+	 * Wizard step 3: test row.
+	 *
+	 * @return void
+	 */
+	private function render_wizard_step_test() {
+		$rules          = get_option( WPSUS_Settings::RULES_OPTION, array() );
+		$rules          = is_array( $rules ) ? $rules : array();
+		$first_id       = ! empty( $rules[0]['spreadsheet_id'] ) ? (string) $rules[0]['spreadsheet_id'] : '';
+		$first_tab      = ! empty( $rules[0]['sheet_name'] ) ? (string) $rules[0]['sheet_name'] : '';
+		$settings       = WPSUS_Settings::get_settings();
+		$mode_label     = ( 'service_account' === $settings['connection_mode'] ) ? __( 'Service Account JSON', 'wp-sheets-universal-sync' ) : __( 'Apps Script Webhook', 'wp-sheets-universal-sync' );
+		$connection_ok  = WPSUS_Settings::is_connection_ready( $settings );
+		?>
+		<div class="wpsus-wizard__head">
+			<h1><?php esc_html_e( 'Test the connection', 'wp-sheets-universal-sync' ); ?></h1>
+			<p>
+				<?php
+				echo esc_html(
+					sprintf(
+						/* translators: %s: connection mode. */
+						__( 'Saved mode: %s. Send one test row to check that the plugin can write to your sheet.', 'wp-sheets-universal-sync' ),
+						$mode_label
+					)
+				);
+				?>
+			</p>
+		</div>
+
+		<?php if ( ! $connection_ok ) : ?>
+			<div class="wpsus-alert wpsus-alert--error" role="alert"><p><?php esc_html_e( 'The saved connection is incomplete. Go back and add the URL or JSON.', 'wp-sheets-universal-sync' ); ?></p></div>
+		<?php endif; ?>
+
+		<div class="wpsus-test-row">
+			<label>
+				<span><?php esc_html_e( 'Spreadsheet ID', 'wp-sheets-universal-sync' ); ?></span>
+				<input type="text" id="wpsus-test-spreadsheet-id" class="code" value="<?php echo esc_attr( $first_id ); ?>" placeholder="<?php esc_attr_e( 'From your Google Sheet URL', 'wp-sheets-universal-sync' ); ?>" />
+			</label>
+			<label>
+				<span><?php esc_html_e( 'Sheet / Tab name', 'wp-sheets-universal-sync' ); ?></span>
+				<input type="text" id="wpsus-test-sheet-name" value="<?php echo esc_attr( $first_tab ); ?>" placeholder="Sheet1" />
+			</label>
+			<button type="button" class="wpsus-btn wpsus-btn--primary" id="wpsus-test-button"><?php esc_html_e( 'Send Test Row', 'wp-sheets-universal-sync' ); ?></button>
+		</div>
+		<div id="wpsus-test-result" class="wpsus-test-result" role="status" aria-live="polite"></div>
+		<p class="description"><?php esc_html_e( 'The tab must already exist in the sheet. The test writes one row and one "Test" entry in Sync Logs.', 'wp-sheets-universal-sync' ); ?></p>
+
+		<?php $this->wizard_form_open( 3 ); ?>
+			<div class="wpsus-wizard__actions">
+				<a class="wpsus-btn wpsus-btn--ghost" href="<?php echo esc_url( $this->page_url( WPSUS_Settings::WIZARD_SLUG, array( 'step' => 2 ) ) ); ?>">&larr; <?php esc_html_e( 'Back', 'wp-sheets-universal-sync' ); ?></a>
+				<button type="submit" name="wpsus_wizard_skip" value="1" class="wpsus-btn wpsus-btn--ghost"><?php esc_html_e( 'Skip test', 'wp-sheets-universal-sync' ); ?></button>
+				<button type="submit" class="wpsus-btn wpsus-btn--primary"><?php esc_html_e( 'Continue', 'wp-sheets-universal-sync' ); ?> &rarr;</button>
+			</div>
+		</form>
+		<?php
+	}
+
+	/**
+	 * Wizard step 4: first sync rule.
+	 *
+	 * @return void
+	 */
+	private function render_wizard_step_rule() {
+		$rules     = get_option( WPSUS_Settings::RULES_OPTION, array() );
+		$rules     = is_array( $rules ) ? $rules : array();
+		$first_id  = ! empty( $rules[0]['spreadsheet_id'] ) ? (string) $rules[0]['spreadsheet_id'] : '';
+		$first_tab = ! empty( $rules[0]['sheet_name'] ) ? (string) $rules[0]['sheet_name'] : '';
+		$base      = 'wpsus_rules[rules][0]';
+		?>
+		<div class="wpsus-wizard__head">
+			<h1><?php esc_html_e( 'Create your first sync rule', 'wp-sheets-universal-sync' ); ?></h1>
+			<p><?php esc_html_e( 'A rule sends each new form submission to one sheet tab.', 'wp-sheets-universal-sync' ); ?></p>
+			<?php if ( ! empty( $rules ) ) : ?>
+				<p class="wpsus-muted">
+					<?php
+					echo esc_html(
+						sprintf(
+							/* translators: %d: rule count. */
+							__( 'You already have %d saved rule(s). This step adds one more rule. You can skip it.', 'wp-sheets-universal-sync' ),
+							count( $rules )
+						)
+					);
+					?>
+				</p>
+			<?php endif; ?>
+		</div>
+
+		<?php $this->wizard_form_open( 4 ); ?>
+			<input type="hidden" name="<?php echo esc_attr( $base ); ?>[enabled]" value="1" />
+			<div class="wpsus-grid">
+				<label>
+					<span><?php esc_html_e( 'Form provider', 'wp-sheets-universal-sync' ); ?></span>
+					<select name="<?php echo esc_attr( $base ); ?>[provider]">
+						<option value=""><?php esc_html_e( '— Select provider —', 'wp-sheets-universal-sync' ); ?></option>
+						<?php foreach ( $this->manager->get_provider_choices() as $slug => $label ) : ?>
+							<option value="<?php echo esc_attr( $slug ); ?>"><?php echo esc_html( $label ); ?></option>
+						<?php endforeach; ?>
+					</select>
+				</label>
+				<label>
+					<span><?php esc_html_e( 'Form ID (* = all forms)', 'wp-sheets-universal-sync' ); ?></span>
+					<input type="text" name="<?php echo esc_attr( $base ); ?>[form_id]" value="*" placeholder="*" />
+				</label>
+				<label>
+					<span><?php esc_html_e( 'Google Spreadsheet ID', 'wp-sheets-universal-sync' ); ?></span>
+					<input type="text" class="code" name="<?php echo esc_attr( $base ); ?>[spreadsheet_id]" value="<?php echo esc_attr( $first_id ); ?>" />
+				</label>
+				<label>
+					<span><?php esc_html_e( 'Sheet / Tab name', 'wp-sheets-universal-sync' ); ?></span>
+					<input type="text" name="<?php echo esc_attr( $base ); ?>[sheet_name]" value="<?php echo esc_attr( $first_tab ); ?>" placeholder="Sheet1" />
+				</label>
+			</div>
+
+			<div class="wpsus-checkboxes">
+				<label><input type="checkbox" name="<?php echo esc_attr( $base ); ?>[include_timestamp]" value="1" checked /> <?php esc_html_e( 'Add Timestamp column', 'wp-sheets-universal-sync' ); ?></label>
+				<label><input type="checkbox" name="<?php echo esc_attr( $base ); ?>[include_page_url]" value="1" checked /> <?php esc_html_e( 'Add Page URL column', 'wp-sheets-universal-sync' ); ?></label>
+				<label><input type="checkbox" name="<?php echo esc_attr( $base ); ?>[include_form_source]" value="1" checked /> <?php esc_html_e( 'Add Form Source column', 'wp-sheets-universal-sync' ); ?></label>
+			</div>
+			<p class="description"><?php esc_html_e( 'You can add field mapping later on the Sync Rules page. Without mapping, every form field goes in its own column.', 'wp-sheets-universal-sync' ); ?></p>
+
+			<div class="wpsus-wizard__actions">
+				<a class="wpsus-btn wpsus-btn--ghost" href="<?php echo esc_url( $this->page_url( WPSUS_Settings::WIZARD_SLUG, array( 'step' => 3 ) ) ); ?>">&larr; <?php esc_html_e( 'Back', 'wp-sheets-universal-sync' ); ?></a>
+				<button type="submit" name="wpsus_wizard_skip" value="1" class="wpsus-btn wpsus-btn--ghost"><?php esc_html_e( 'Skip for now', 'wp-sheets-universal-sync' ); ?></button>
+				<button type="submit" class="wpsus-btn wpsus-btn--primary"><?php esc_html_e( 'Save Rule & Continue', 'wp-sheets-universal-sync' ); ?> &rarr;</button>
+			</div>
+		</form>
+		<?php
+	}
+
+	/**
+	 * Wizard step 5: AI (optional).
+	 *
+	 * @return void
+	 */
+	private function render_wizard_step_ai() {
+		$ai      = WPSUS_AI::get_settings();
+		$has_key = '' !== trim( (string) $ai['api_key'] );
+		?>
+		<div class="wpsus-wizard__head">
+			<h1><?php esc_html_e( 'AI Summary (optional)', 'wp-sheets-universal-sync' ); ?></h1>
+			<p><?php esc_html_e( 'AI can add a short summary column to synced rows. This step is optional. You can skip it and turn it on later in Settings.', 'wp-sheets-universal-sync' ); ?></p>
+		</div>
+
+		<?php $this->wizard_form_open( 5 ); ?>
+			<div class="wpsus-field">
+				<label class="wpsus-switch">
+					<input type="checkbox" name="wpsus_ai[enabled]" value="1" <?php checked( ! empty( $ai['enabled'] ) ); ?> />
+					<span class="wpsus-switch__track" aria-hidden="true"></span>
+					<span><?php esc_html_e( 'Enable AI summary', 'wp-sheets-universal-sync' ); ?></span>
+				</label>
+			</div>
+
+			<div class="wpsus-field">
+				<label for="wpsus-wiz-ai-endpoint"><?php esc_html_e( 'API endpoint', 'wp-sheets-universal-sync' ); ?></label>
+				<input type="url" id="wpsus-wiz-ai-endpoint" class="code" name="wpsus_ai[endpoint]" value="<?php echo esc_attr( (string) $ai['endpoint'] ); ?>" placeholder="https://api.openai.com/v1/chat/completions" />
+				<p class="description"><?php esc_html_e( 'Use any OpenAI-compatible chat completions endpoint.', 'wp-sheets-universal-sync' ); ?></p>
+			</div>
+
+			<div class="wpsus-field">
+				<label for="wpsus-wiz-ai-model"><?php esc_html_e( 'Model', 'wp-sheets-universal-sync' ); ?></label>
+				<input type="text" id="wpsus-wiz-ai-model" name="wpsus_ai[model]" value="<?php echo esc_attr( (string) $ai['model'] ); ?>" placeholder="gpt-4o-mini" />
+			</div>
+
+			<div class="wpsus-field">
+				<label for="wpsus-wiz-ai-key"><?php esc_html_e( 'API key', 'wp-sheets-universal-sync' ); ?></label>
+				<input type="password" id="wpsus-wiz-ai-key" name="wpsus_ai[api_key]" value="" autocomplete="new-password" spellcheck="false" placeholder="<?php echo $has_key ? esc_attr__( 'A key is saved. Leave blank to keep it.', 'wp-sheets-universal-sync' ) : esc_attr__( 'Paste your AI API key', 'wp-sheets-universal-sync' ); ?>" />
+				<p class="description"><?php esc_html_e( 'The key is stored in the database and never shown in logs.', 'wp-sheets-universal-sync' ); ?></p>
+			</div>
+
+			<div class="wpsus-wizard__actions">
+				<a class="wpsus-btn wpsus-btn--ghost" href="<?php echo esc_url( $this->page_url( WPSUS_Settings::WIZARD_SLUG, array( 'step' => 4 ) ) ); ?>">&larr; <?php esc_html_e( 'Back', 'wp-sheets-universal-sync' ); ?></a>
+				<button type="submit" name="wpsus_wizard_skip" value="1" class="wpsus-btn wpsus-btn--ghost"><?php esc_html_e( 'Skip AI', 'wp-sheets-universal-sync' ); ?></button>
+				<button type="submit" class="wpsus-btn wpsus-btn--primary"><?php esc_html_e( 'Save & Continue', 'wp-sheets-universal-sync' ); ?> &rarr;</button>
+			</div>
+		</form>
+		<?php
+	}
+
+	/**
+	 * Wizard step 6: finish.
+	 *
+	 * @return void
+	 */
+	private function render_wizard_step_finish() {
+		$settings = WPSUS_Settings::get_settings();
+		$rules    = get_option( WPSUS_Settings::RULES_OPTION, array() );
+		$rules    = is_array( $rules ) ? $rules : array();
+		$active   = 0;
+		foreach ( $rules as $rule ) {
+			if ( is_array( $rule ) && ! empty( $rule['enabled'] ) ) {
+				$active++;
+			}
+		}
+		$mode_label = ( 'service_account' === $settings['connection_mode'] ) ? __( 'Service Account JSON', 'wp-sheets-universal-sync' ) : __( 'Apps Script Webhook', 'wp-sheets-universal-sync' );
+		?>
+		<div class="wpsus-wizard__head">
+			<span class="wpsus-wizard__badge wpsus-wizard__badge--ok"><?php $this->icon( 'check' ); ?></span>
+			<h1><?php esc_html_e( 'Setup complete!', 'wp-sheets-universal-sync' ); ?></h1>
+			<p><?php esc_html_e( 'Review your setup below, then open the Summary page.', 'wp-sheets-universal-sync' ); ?></p>
+		</div>
+
+		<ul class="wpsus-review">
+			<li>
+				<span class="wpsus-review__label"><?php esc_html_e( 'Connection', 'wp-sheets-universal-sync' ); ?></span>
+				<span class="wpsus-review__value">
+					<?php echo esc_html( $mode_label ); ?> —
+					<?php echo WPSUS_Settings::is_connection_ready( $settings ) ? '<span class="wpsus-ok">' . esc_html__( 'Saved', 'wp-sheets-universal-sync' ) . '</span>' : '<span class="wpsus-bad">' . esc_html__( 'Not ready', 'wp-sheets-universal-sync' ) . '</span>'; ?>
+				</span>
+			</li>
+			<li>
+				<span class="wpsus-review__label"><?php esc_html_e( 'Sync rules', 'wp-sheets-universal-sync' ); ?></span>
+				<span class="wpsus-review__value">
+					<?php
+					echo esc_html(
+						sprintf(
+							/* translators: 1: active rules, 2: total rules. */
+							__( '%1$d active of %2$d saved', 'wp-sheets-universal-sync' ),
+							$active,
+							count( $rules )
+						)
+					);
+					?>
+				</span>
+			</li>
+			<li>
+				<span class="wpsus-review__label"><?php esc_html_e( 'AI summary', 'wp-sheets-universal-sync' ); ?></span>
+				<span class="wpsus-review__value"><?php echo WPSUS_AI::is_ready() ? esc_html__( 'Ready', 'wp-sheets-universal-sync' ) : esc_html__( 'Off (optional)', 'wp-sheets-universal-sync' ); ?></span>
+			</li>
+		</ul>
+
+		<?php $this->wizard_form_open( 6 ); ?>
+			<div class="wpsus-wizard__actions">
+				<a class="wpsus-btn wpsus-btn--ghost" href="<?php echo esc_url( $this->page_url( WPSUS_Settings::WIZARD_SLUG, array( 'step' => 5 ) ) ); ?>">&larr; <?php esc_html_e( 'Back', 'wp-sheets-universal-sync' ); ?></a>
+				<button type="submit" class="wpsus-btn wpsus-btn--primary"><?php esc_html_e( 'Go to Summary', 'wp-sheets-universal-sync' ); ?> &rarr;</button>
+			</div>
+		</form>
+		<?php
+	}
+}

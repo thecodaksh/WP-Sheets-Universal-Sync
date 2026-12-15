@@ -1,0 +1,510 @@
+<?php
+/**
+ * Settings registration, sanitization, rule sanitization, POST actions and test-row AJAX.
+ *
+ * The admin screens are rendered by WPSUS_Admin_UI.
+ *
+ * @package WP_Sheets_Universal_Sync
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+class WPSUS_Settings {
+
+	const OPTION         = 'wpsus_settings';
+	const RULES_OPTION   = 'wpsus_rules';
+	const WIZARD_OPTION  = 'wpsus_wizard';
+	const DASHBOARD_SLUG = 'wpsus-summary';
+	const RULES_SLUG     = 'wpsus-rules';
+	const PAGE_SLUG      = 'wpsus-settings';
+	const HELP_SLUG      = 'wpsus-help';
+	const LOGS_SLUG      = 'wpsus-logs';
+	const WIZARD_SLUG    = 'wpsus-setup';
+	const GROUP          = 'wpsus_settings_group';
+
+	/**
+	 * Form manager (for provider choices).
+	 *
+	 * @var WPSUS_Form_Manager
+	 */
+	private $manager;
+
+	/**
+	 * Constructor.
+	 *
+	 * @param WPSUS_Form_Manager $manager Form manager.
+	 */
+	public function __construct( $manager ) {
+		$this->manager = $manager;
+
+		if ( is_admin() ) {
+			add_action( 'admin_init', array( $this, 'register_settings' ) );
+			add_action( 'admin_init', array( $this, 'handle_post_actions' ) );
+		}
+
+		add_action( 'wp_ajax_wpsus_send_test', array( $this, 'ajax_send_test' ) );
+		add_action( 'wp_ajax_nopriv_wpsus_send_test', array( $this, 'ajax_send_test' ) );
+	}
+
+	/**
+	 * Default connection settings.
+	 *
+	 * @return array
+	 */
+	public static function defaults() {
+		return array(
+			'connection_mode'      => 'webhook',
+			'webhook_url'          => '',
+			'service_account_json' => '',
+		);
+	}
+
+	/**
+	 * Current connection settings merged with defaults.
+	 *
+	 * @return array
+	 */
+	public static function get_settings() {
+		$saved = get_option( self::OPTION, array() );
+		if ( ! is_array( $saved ) ) {
+			$saved = array();
+		}
+		return wp_parse_args( $saved, self::defaults() );
+	}
+
+	/**
+	 * Store default options on activation when they do not exist yet.
+	 *
+	 * @return void
+	 */
+	public static function set_defaults() {
+		if ( false === get_option( self::OPTION, false ) ) {
+			add_option( self::OPTION, self::defaults() );
+		}
+		if ( false === get_option( self::RULES_OPTION, false ) ) {
+			add_option( self::RULES_OPTION, array() );
+		}
+		if ( false === get_option( self::WIZARD_OPTION, false ) ) {
+			add_option( self::WIZARD_OPTION, array( 'completed' => 0, 'step' => 1 ), '', false );
+		}
+	}
+
+	/**
+	 * Whether the saved connection has enough data to send rows.
+	 *
+	 * @param array|null $settings Optional settings.
+	 * @return bool
+	 */
+	public static function is_connection_ready( $settings = null ) {
+		if ( null === $settings ) {
+			$settings = self::get_settings();
+		}
+		if ( 'service_account' === $settings['connection_mode'] ) {
+			return '' !== trim( (string) $settings['service_account_json'] );
+		}
+		return '' !== trim( (string) $settings['webhook_url'] );
+	}
+
+	/**
+	 * Register the Settings API fields for connection settings and AI settings.
+	 *
+	 * @return void
+	 */
+	public function register_settings() {
+		register_setting(
+			self::GROUP,
+			self::OPTION,
+			array(
+				'type'              => 'array',
+				'sanitize_callback' => array( $this, 'sanitize_settings' ),
+				'default'           => self::defaults(),
+			)
+		);
+
+		register_setting(
+			WPSUS_AI::GROUP,
+			WPSUS_AI::OPTION,
+			array(
+				'type'              => 'array',
+				'sanitize_callback' => array( 'WPSUS_AI', 'sanitize_settings' ),
+				'default'           => WPSUS_AI::defaults(),
+			)
+		);
+
+		add_settings_section(
+			'wpsus_connection_section',
+			__( 'Google Sheets Connection', 'wp-sheets-universal-sync' ),
+			array( $this, 'render_connection_section' ),
+			self::PAGE_SLUG
+		);
+
+		add_settings_field(
+			'connection_mode',
+			__( 'Connection mode', 'wp-sheets-universal-sync' ),
+			array( $this, 'render_connection_mode_field' ),
+			self::PAGE_SLUG,
+			'wpsus_connection_section'
+		);
+
+		add_settings_field(
+			'webhook_url',
+			__( 'Apps Script Web App URL', 'wp-sheets-universal-sync' ),
+			array( $this, 'render_webhook_field' ),
+			self::PAGE_SLUG,
+			'wpsus_connection_section'
+		);
+
+		add_settings_field(
+			'service_account_json',
+			__( 'Service Account JSON', 'wp-sheets-universal-sync' ),
+			array( $this, 'render_service_account_field' ),
+			self::PAGE_SLUG,
+			'wpsus_connection_section'
+		);
+	}
+
+	/**
+	 * Sanitize connection settings. Invalid values never replace valid saved values.
+	 *
+	 * @param mixed $input Raw input.
+	 * @return array
+	 */
+	public function sanitize_settings( $input ) {
+		$previous = self::get_settings();
+
+		if ( ! is_array( $input ) ) {
+			$input = array();
+		}
+
+		$mode = isset( $input['connection_mode'] ) ? sanitize_key( (string) $input['connection_mode'] ) : 'webhook';
+		if ( ! in_array( $mode, array( 'webhook', 'service_account' ), true ) ) {
+			$mode = 'webhook';
+		}
+
+		$webhook_url = isset( $input['webhook_url'] ) ? esc_url_raw( trim( (string) $input['webhook_url'] ) ) : '';
+		if ( '' !== $webhook_url && ! WPSUS_Google_Sheets::is_valid_webhook_url( $webhook_url ) ) {
+			add_settings_error( self::OPTION, 'wpsus_webhook_url', __( 'The Apps Script URL must look like https://script.google.com/macros/s/…/exec. The previous URL was kept.', 'wp-sheets-universal-sync' ) );
+			$webhook_url = (string) $previous['webhook_url'];
+		}
+
+		$json = isset( $input['service_account_json'] ) ? trim( sanitize_textarea_field( (string) $input['service_account_json'] ) ) : '';
+		if ( '' !== $json ) {
+			$decoded = json_decode( $json, true );
+			$valid   = is_array( $decoded )
+				&& ! empty( $decoded['client_email'] )
+				&& ! empty( $decoded['private_key'] )
+				&& is_email( (string) $decoded['client_email'] )
+				&& false !== strpos( (string) $decoded['private_key'], 'PRIVATE KEY-----' );
+
+			if ( $valid && isset( $decoded['type'] ) && 'service_account' !== $decoded['type'] ) {
+				$valid = false;
+			}
+			if ( $valid && function_exists( 'openssl_pkey_get_private' ) ) {
+				$key = @openssl_pkey_get_private( (string) $decoded['private_key'] ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- invalid key text must not print a warning.
+				if ( false === $key ) {
+					$valid = false;
+				}
+			}
+
+			if ( ! $valid ) {
+				add_settings_error( self::OPTION, 'wpsus_bad_json', __( 'Service Account JSON is not valid. It must be a service_account key with client_email and a readable private_key. The previous value was kept.', 'wp-sheets-universal-sync' ) );
+				$json = (string) $previous['service_account_json'];
+			}
+		}
+
+		return array(
+			'connection_mode'      => $mode,
+			'webhook_url'          => $webhook_url,
+			'service_account_json' => $json,
+		);
+	}
+
+	/**
+	 * Section description.
+	 *
+	 * @return void
+	 */
+	public function render_connection_section() {
+		echo '<p>' . esc_html__( 'Choose one mode. The plugin uses only the selected mode. Use the Apps Script webhook for the fastest setup, or the Service Account JSON for direct Sheets API access.', 'wp-sheets-universal-sync' ) . '</p>';
+	}
+
+	/**
+	 * Connection mode field.
+	 *
+	 * @return void
+	 */
+	public function render_connection_mode_field() {
+		$settings = self::get_settings();
+		$mode     = isset( $settings['connection_mode'] ) ? $settings['connection_mode'] : 'webhook';
+		?>
+		<fieldset class="wpsus-radio-list">
+			<label>
+				<input type="radio" name="<?php echo esc_attr( self::OPTION ); ?>[connection_mode]" value="webhook" <?php checked( 'webhook', $mode ); ?> />
+				<?php esc_html_e( 'Google Apps Script Webhook URL (quick setup)', 'wp-sheets-universal-sync' ); ?>
+			</label>
+			<br />
+			<label>
+				<input type="radio" name="<?php echo esc_attr( self::OPTION ); ?>[connection_mode]" value="service_account" <?php checked( 'service_account', $mode ); ?> />
+				<?php esc_html_e( 'Google Sheets API v4 with Service Account JSON (direct)', 'wp-sheets-universal-sync' ); ?>
+			</label>
+		</fieldset>
+		<?php
+	}
+
+	/**
+	 * Webhook URL field.
+	 *
+	 * @return void
+	 */
+	public function render_webhook_field() {
+		$settings = self::get_settings();
+		?>
+		<input type="url" class="regular-text code" name="<?php echo esc_attr( self::OPTION ); ?>[webhook_url]" value="<?php echo esc_attr( $settings['webhook_url'] ); ?>" placeholder="https://script.google.com/macros/s/.../exec" />
+		<p class="description"><?php esc_html_e( 'Use the /exec URL of your Apps Script Web App deployment. The deployment must have "Who has access: Anyone". Only https://script.google.com URLs are accepted.', 'wp-sheets-universal-sync' ); ?></p>
+		<?php
+	}
+
+	/**
+	 * Service Account JSON field.
+	 *
+	 * @return void
+	 */
+	public function render_service_account_field() {
+		$settings = self::get_settings();
+		?>
+		<textarea class="large-text code" rows="8" name="<?php echo esc_attr( self::OPTION ); ?>[service_account_json]" autocomplete="off" spellcheck="false"><?php echo esc_textarea( $settings['service_account_json'] ); ?></textarea>
+		<p class="description"><?php esc_html_e( 'Paste the full JSON key file of a Google Cloud service account. Share each target spreadsheet with the service account email (Editor access). Keep this key private.', 'wp-sheets-universal-sync' ); ?></p>
+		<?php
+	}
+
+	/**
+	 * Handle log clearing and log signature check (POST, nonce + capability checked).
+	 * Rule saving is handled by the rules page form below.
+	 *
+	 * @return void
+	 */
+	public function handle_post_actions() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+
+		if ( isset( $_POST['wpsus_save_rules'] ) && isset( $_POST['wpsus_rules_nonce'] ) ) {
+			check_admin_referer( 'wpsus_save_rules', 'wpsus_rules_nonce' );
+			$raw = isset( $_POST['wpsus_rules'] ) ? wp_unslash( $_POST['wpsus_rules'] ) : array(); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sanitized in sanitize_rules().
+			update_option( self::RULES_OPTION, $this->sanitize_rules( $raw ), false );
+			wp_safe_redirect(
+				add_query_arg(
+					array(
+						'page'         => self::RULES_SLUG,
+						'wpsus_notice' => 'rules_saved',
+					),
+					admin_url( 'admin.php' )
+				)
+			);
+			exit;
+		}
+
+		if ( isset( $_POST['wpsus_clear_logs'] ) ) {
+			check_admin_referer( 'wpsus_clear_logs', 'wpsus_clear_logs_nonce' );
+			WPSUS_Sync_Log::clear_logs();
+			wp_safe_redirect(
+				add_query_arg(
+					array(
+						'page'         => self::LOGS_SLUG,
+						'wpsus_notice' => 'logs_cleared',
+					),
+					admin_url( 'admin.php' )
+				)
+			);
+			exit;
+		}
+
+		if ( isset( $_POST['wpsus_verify_logs'] ) ) {
+			check_admin_referer( 'wpsus_verify_logs', 'wpsus_verify_logs_nonce' );
+			$result = WPSUS_Sync_Log::verify_logs();
+			$args   = array(
+				'page'          => self::LOGS_SLUG,
+				'wpsus_notice'  => 'logs_verified',
+				'wpsus_valid'   => (int) $result['valid'],
+				'wpsus_total'   => (int) $result['total'],
+				'wpsus_invalid' => (int) $result['invalid'],
+			);
+			if ( ! empty( $result['invalid_ids'] ) ) {
+				$args['wpsus_bad'] = implode( ',', array_map( 'intval', $result['invalid_ids'] ) );
+			}
+			wp_safe_redirect( add_query_arg( $args, admin_url( 'admin.php' ) ) );
+			exit;
+		}
+	}
+
+	/**
+	 * Sanitize the rules array.
+	 *
+	 * @param mixed $raw Raw rules input.
+	 * @return array
+	 */
+	public function sanitize_rules( $raw ) {
+		$clean = array();
+
+		if ( ! is_array( $raw ) || empty( $raw['rules'] ) || ! is_array( $raw['rules'] ) ) {
+			return $clean;
+		}
+
+		$choices = $this->manager->get_provider_choices();
+
+		foreach ( $raw['rules'] as $rule ) {
+			if ( ! is_array( $rule ) ) {
+				continue;
+			}
+
+			$provider       = isset( $rule['provider'] ) ? sanitize_key( (string) $rule['provider'] ) : '';
+			$form_id        = isset( $rule['form_id'] ) ? trim( sanitize_text_field( (string) $rule['form_id'] ) ) : '';
+			$spreadsheet_id = isset( $rule['spreadsheet_id'] ) ? trim( sanitize_text_field( (string) $rule['spreadsheet_id'] ) ) : '';
+			$sheet_name     = isset( $rule['sheet_name'] ) ? trim( sanitize_text_field( (string) $rule['sheet_name'] ) ) : '';
+
+			if ( '' === $provider || ! isset( $choices[ $provider ] ) ) {
+				continue;
+			}
+			if ( ! preg_match( '/^[A-Za-z0-9_-]{10,200}$/', $spreadsheet_id ) ) {
+				continue;
+			}
+			if ( '' === $sheet_name ) {
+				continue;
+			}
+			if ( '' === $form_id ) {
+				$form_id = '*';
+			}
+			$form_id    = substr( preg_replace( '/[^A-Za-z0-9_*, \-]/', '', $form_id ), 0, 100 );
+			$sheet_name = substr( $sheet_name, 0, 100 );
+
+			$mapping = array();
+			if ( ! empty( $rule['mapping'] ) && is_array( $rule['mapping'] ) ) {
+				foreach ( $rule['mapping'] as $map ) {
+					if ( ! is_array( $map ) || count( $mapping ) >= 100 ) {
+						continue;
+					}
+					$source = isset( $map['source'] ) ? trim( sanitize_text_field( (string) $map['source'] ) ) : '';
+					$target = isset( $map['target'] ) ? trim( sanitize_text_field( (string) $map['target'] ) ) : '';
+					if ( '' === $source || '' === $target ) {
+						continue;
+					}
+					$mapping[] = array(
+						'source' => substr( $source, 0, 100 ),
+						'target' => substr( $target, 0, 100 ),
+					);
+				}
+			}
+
+			$clean[] = array(
+				'enabled'             => ! empty( $rule['enabled'] ) ? 1 : 0,
+				'provider'            => $provider,
+				'form_id'             => $form_id,
+				'spreadsheet_id'      => $spreadsheet_id,
+				'sheet_name'          => $sheet_name,
+				'mapping'             => $mapping,
+				'include_timestamp'   => ! empty( $rule['include_timestamp'] ) ? 1 : 0,
+				'include_page_url'    => ! empty( $rule['include_page_url'] ) ? 1 : 0,
+				'include_form_source' => ! empty( $rule['include_form_source'] ) ? 1 : 0,
+				'include_ai_summary'  => ! empty( $rule['include_ai_summary'] ) ? 1 : 0,
+			);
+		}
+
+		return $clean;
+	}
+
+	/**
+	 * AJAX: send one test row to verify the connection.
+	 *
+	 * @return void
+	 */
+	public function ajax_send_test() {
+		if ( ! check_ajax_referer( 'wpsus_admin_nonce', 'nonce', false ) ) {
+			WPSUS_Sync_Log::add(
+				array(
+					'source'        => 'security',
+					'form_provider' => 'security',
+					'form_title'    => 'Test row request',
+					'status'        => 'failed',
+					'message'       => __( 'Blocked test-row request: missing or invalid security token (nonce).', 'wp-sheets-universal-sync' ),
+				)
+			);
+			wp_send_json_error( array( 'message' => __( 'Security check failed. Reload the page and try again.', 'wp-sheets-universal-sync' ) ), 403 );
+		}
+
+		if ( ! current_user_can( 'manage_options' ) ) {
+			WPSUS_Sync_Log::add(
+				array(
+					'source'        => 'security',
+					'form_provider' => 'security',
+					'form_title'    => 'Test row request',
+					'status'        => 'failed',
+					'message'       => __( 'Blocked test-row request: the user does not have permission.', 'wp-sheets-universal-sync' ),
+				)
+			);
+			wp_send_json_error( array( 'message' => __( 'Permission denied.', 'wp-sheets-universal-sync' ) ), 403 );
+		}
+
+		$spreadsheet_id = isset( $_POST['spreadsheet_id'] ) ? trim( sanitize_text_field( wp_unslash( $_POST['spreadsheet_id'] ) ) ) : '';
+		$sheet_name     = isset( $_POST['sheet_name'] ) ? trim( sanitize_text_field( wp_unslash( $_POST['sheet_name'] ) ) ) : '';
+
+		if ( '' === $spreadsheet_id || '' === $sheet_name ) {
+			wp_send_json_error( array( 'message' => __( 'Enter the Spreadsheet ID and Sheet name first.', 'wp-sheets-universal-sync' ) ), 400 );
+		}
+
+		if ( ! preg_match( '/^[A-Za-z0-9_-]{10,200}$/', $spreadsheet_id ) ) {
+			wp_send_json_error( array( 'message' => __( 'Spreadsheet ID format is not valid.', 'wp-sheets-universal-sync' ) ), 400 );
+		}
+
+		$sheets = new WPSUS_Google_Sheets();
+		$values = array(
+			'WPSUS Test Row',
+			current_time( 'mysql', true ),
+			'Connection OK',
+			home_url( '/' ),
+		);
+
+		$result = $sheets->append_row(
+			$spreadsheet_id,
+			$sheet_name,
+			$values,
+			array(
+				'form_provider' => 'test',
+				'form_id'       => 'test',
+				'form_title'    => 'Test Row',
+			)
+		);
+
+		if ( is_wp_error( $result ) ) {
+			WPSUS_Sync_Log::add(
+				array(
+					'source'         => 'test',
+					'form_provider'  => 'test',
+					'form_id'        => 'test',
+					'form_title'     => 'Test Row',
+					'spreadsheet_id' => $spreadsheet_id,
+					'sheet_name'     => $sheet_name,
+					'status'         => 'failed',
+					'message'        => $result->get_error_message(),
+				)
+			);
+			wp_send_json_error( array( 'message' => $result->get_error_message() ) );
+		}
+
+		WPSUS_Sync_Log::add(
+			array(
+				'source'         => 'test',
+				'form_provider'  => 'test',
+				'form_id'        => 'test',
+				'form_title'     => 'Test Row',
+				'spreadsheet_id' => $spreadsheet_id,
+				'sheet_name'     => $sheet_name,
+				'status'         => 'success',
+				'message'        => __( 'Test row appended successfully.', 'wp-sheets-universal-sync' ),
+			)
+		);
+
+		wp_send_json_success( array( 'message' => __( 'Test row sent. Check your Google Sheet.', 'wp-sheets-universal-sync' ) ) );
+	}
+}
