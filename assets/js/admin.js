@@ -148,6 +148,40 @@
 		}
 	});
 
+	function syncConnectionPanels(root) {
+		if (!root) {
+			return;
+		}
+		var checked = root.querySelector('input[name="wpsus_settings[connection_mode]"]:checked');
+		var mode = checked ? checked.value : 'oauth';
+		root.querySelectorAll('.wpsus-method-panel').forEach(function (panel) {
+			panel.hidden = panel.getAttribute('data-panel') !== mode;
+		});
+		var connected = root.getAttribute('data-wpsus-oauth-connected') === '1';
+		var form = root.closest('form');
+		var cont = form ? form.querySelector('[data-wpsus-continue]') : null;
+		if (cont) {
+			cont.hidden = (mode === 'oauth' && !connected);
+		}
+	}
+
+	function initConnectionPanels() {
+		document.querySelectorAll('[data-wpsus-methods]').forEach(function (root) {
+			syncConnectionPanels(root);
+			root.addEventListener('change', function (event) {
+				if (event.target && event.target.name === 'wpsus_settings[connection_mode]') {
+					syncConnectionPanels(root);
+				}
+			});
+		});
+	}
+
+	if (document.readyState === 'loading') {
+		document.addEventListener('DOMContentLoaded', initConnectionPanels);
+	} else {
+		initConnectionPanels();
+	}
+
 	function copySnippet(button) {
 		var id = button.getAttribute('data-target');
 		var source = id ? document.getElementById(id) : null;

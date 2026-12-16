@@ -1,4 +1,4 @@
-/* WP Sheets Universal Sync admin UI — v1.3.0 */
+/* WP Sheets Universal Sync admin UI — v1.3.1 */
 
 .wpsus-app {
 	--wpsus-bg: #f4f6fb;
@@ -1834,5 +1834,94 @@
 
 	.wpsus-oauth-box {
 		padding: 12px;
+	}
+}
+
+/* ---------------------------------------------------------------- Wizard: connection methods */
+
+.wpsus-app [hidden] {
+	display: none !important;
+}
+
+.wpsus-mode-grid--3 {
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.wpsus-mode__title {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.wpsus-mode__badge {
+	display: inline-block;
+	padding: 2px 8px;
+	border-radius: 999px;
+	background: var(--wpsus-green-soft);
+	color: var(--wpsus-green);
+	font-size: 10px;
+	font-weight: 700;
+	letter-spacing: 0.03em;
+	text-transform: uppercase;
+	line-height: 1.6;
+}
+
+.wpsus-method-panel {
+	padding: 18px;
+	border: 1px solid var(--wpsus-line);
+	border-radius: 16px;
+	background: var(--wpsus-bg);
+}
+
+.wpsus-method-panel__title {
+	margin: 0 0 4px;
+	font-size: 16px;
+	font-weight: 700;
+	color: var(--wpsus-ink);
+}
+
+.wpsus-method-lead {
+	margin: 0 0 14px;
+	font-size: 13px;
+	color: var(--wpsus-muted);
+	line-height: 1.5;
+}
+
+.wpsus-method-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 10px;
+	margin-top: 4px;
+}
+
+.wpsus-method-panel .wpsus-oauth-box {
+	margin-bottom: 0;
+}
+
+.wpsus-method-panel .wpsus-oauth-help {
+	margin-top: 16px;
+	background: var(--wpsus-surface);
+}
+
+.wpsus-oauth-disconnect--center {
+	text-align: center;
+	margin: 14px 0 0;
+}
+
+.wpsus-mode-grid--3 .wpsus-mode__body {
+	padding: 12px 14px;
+}
+
+@media (max-width: 782px) {
+	.wpsus-mode-grid--3 {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+@media (max-width: 600px) {
+	.wpsus-method-panel {
+		padding: 14px;
 	}
 }

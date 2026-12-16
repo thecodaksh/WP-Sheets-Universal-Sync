@@ -1808,92 +1808,99 @@ class WPSUS_Admin_UI {
 	private function render_wizard_step_connection() {
 		$settings   = WPSUS_Settings::get_settings();
 		$mode       = (string) $settings['connection_mode'];
+		$mode       = in_array( $mode, array( 'webhook', 'service_account', 'oauth' ), true ) ? $mode : 'webhook';
 		$connected  = WPSUS_Google_OAuth::is_connected();
 		$notice     = WPSUS_Google_OAuth::pull_notice();
 		$has_secret = '' !== trim( (string) $settings['oauth_client_secret'] );
+		$back_url   = $this->page_url( WPSUS_Settings::WIZARD_SLUG, array( 'step' => 1 ) );
 		?>
 		<div class="wpsus-wizard__head">
 			<h1><?php esc_html_e( 'Connect Google Sheets', 'wp-sheets-universal-sync' ); ?></h1>
-			<p><?php esc_html_e( 'Sign in with your Google account (recommended), or pick a manual mode below.', 'wp-sheets-universal-sync' ); ?></p>
+			<p><?php esc_html_e( 'Pick one method. The plugin uses only the selected method. You can change it later.', 'wp-sheets-universal-sync' ); ?></p>
 		</div>
 
 		<?php if ( $notice ) : ?>
 			<div class="wpsus-alert wpsus-alert--<?php echo esc_attr( $notice['type'] ); ?>" role="status"><p><?php echo esc_html( $notice['message'] ); ?></p></div>
 		<?php endif; ?>
 
-		<?php $this->render_oauth_status_box(); ?>
-
-		<?php if ( $connected ) : ?>
-			<?php $this->wizard_form_open( 2 ); ?>
-				<input type="hidden" name="wpsus_settings[connection_mode]" value="oauth" />
-				<div class="wpsus-wizard__actions">
-					<a class="wpsus-btn wpsus-btn--ghost" href="<?php echo esc_url( $this->page_url( WPSUS_Settings::WIZARD_SLUG, array( 'step' => 1 ) ) ); ?>">&larr; <?php esc_html_e( 'Back', 'wp-sheets-universal-sync' ); ?></a>
-					<button type="submit" class="wpsus-btn wpsus-btn--primary"><?php esc_html_e( 'Save & Continue', 'wp-sheets-universal-sync' ); ?> &rarr;</button>
-				</div>
-			</form>
-
-			<form method="post" action="<?php echo esc_url( admin_url( 'admin.php' ) ); ?>" class="wpsus-oauth-disconnect">
-				<?php wp_nonce_field( 'wpsus_oauth_disconnect', 'wpsus_oauth_disconnect_nonce' ); ?>
-				<input type="hidden" name="wpsus_oauth_return" value="wizard" />
-				<button type="submit" name="wpsus_oauth_disconnect" value="1" class="wpsus-btn wpsus-btn--soft"><?php esc_html_e( 'Disconnect Google account', 'wp-sheets-universal-sync' ); ?></button>
-			</form>
-			<p class="description wpsus-wizard__foot"><a href="<?php echo esc_url( $this->page_url( WPSUS_Settings::PAGE_SLUG ) . '#wpsus-connection' ); ?>"><?php esc_html_e( 'Use a manual connection mode instead', 'wp-sheets-universal-sync' ); ?></a></p>
-		<?php else : ?>
-			<?php $this->wizard_form_open( 2 ); ?>
-				<div class="wpsus-oauth-setup">
-					<h2 class="wpsus-oauth-setup__title"><?php esc_html_e( 'Connect with Google (OAuth 2.0)', 'wp-sheets-universal-sync' ); ?></h2>
-					<p class="description"><?php esc_html_e( 'Use your own Google Cloud OAuth client. Paste the Client ID and Client Secret, then click Connect with Google. Google asks you to sign in and allow access to your sheets.', 'wp-sheets-universal-sync' ); ?></p>
-					<div class="wpsus-field">
-						<label for="wpsus-wiz-client-id"><?php esc_html_e( 'Google Client ID', 'wp-sheets-universal-sync' ); ?></label>
-						<input type="text" id="wpsus-wiz-client-id" class="code" name="wpsus_settings[oauth_client_id]" value="<?php echo esc_attr( (string) $settings['oauth_client_id'] ); ?>" placeholder="1234567890-abc.apps.googleusercontent.com" autocomplete="off" spellcheck="false" />
-					</div>
-					<div class="wpsus-field">
-						<label for="wpsus-wiz-client-secret"><?php esc_html_e( 'Google Client Secret', 'wp-sheets-universal-sync' ); ?></label>
-						<input type="password" id="wpsus-wiz-client-secret" name="wpsus_settings[oauth_client_secret]" value="" autocomplete="new-password" spellcheck="false" placeholder="<?php echo $has_secret ? esc_attr__( 'Saved. Leave blank to keep it.', 'wp-sheets-universal-sync' ) : esc_attr__( 'GOCSPX-...', 'wp-sheets-universal-sync' ); ?>" />
-						<p class="description"><?php esc_html_e( 'The saved secret stays hidden. It is never shown on this page.', 'wp-sheets-universal-sync' ); ?></p>
-					</div>
-					<div class="wpsus-wizard__actions">
-						<a class="wpsus-btn wpsus-btn--ghost" href="<?php echo esc_url( $this->page_url( WPSUS_Settings::WIZARD_SLUG, array( 'step' => 1 ) ) ); ?>">&larr; <?php esc_html_e( 'Back', 'wp-sheets-universal-sync' ); ?></a>
-						<button type="submit" name="wpsus_wizard_oauth_connect" value="1" class="wpsus-btn wpsus-btn--primary"><?php esc_html_e( 'Connect with Google', 'wp-sheets-universal-sync' ); ?> &rarr;</button>
-					</div>
-					<?php $this->render_oauth_help_steps(); ?>
-				</div>
-
-				<div class="wpsus-divider"><span><?php esc_html_e( 'or use a manual connection mode', 'wp-sheets-universal-sync' ); ?></span></div>
-
-				<div class="wpsus-mode-grid">
+		<?php $this->wizard_form_open( 2 ); ?>
+			<div class="wpsus-methods" data-wpsus-methods data-wpsus-oauth-connected="<?php echo $connected ? '1' : '0'; ?>">
+				<div class="wpsus-mode-grid wpsus-mode-grid--3" role="radiogroup" aria-label="<?php esc_attr_e( 'Connection method', 'wp-sheets-universal-sync' ); ?>">
+					<label class="wpsus-mode">
+						<input type="radio" name="wpsus_settings[connection_mode]" value="oauth" <?php checked( 'oauth', $mode ); ?> />
+						<span class="wpsus-mode__body">
+							<span class="wpsus-mode__title"><?php esc_html_e( 'Google account', 'wp-sheets-universal-sync' ); ?> <span class="wpsus-mode__badge"><?php esc_html_e( 'Recommended', 'wp-sheets-universal-sync' ); ?></span></span>
+							<span class="wpsus-mode__desc"><?php esc_html_e( 'Sign in with Google. No key files to copy.', 'wp-sheets-universal-sync' ); ?></span>
+						</span>
+					</label>
 					<label class="wpsus-mode">
 						<input type="radio" name="wpsus_settings[connection_mode]" value="webhook" <?php checked( 'webhook', $mode ); ?> />
 						<span class="wpsus-mode__body">
 							<span class="wpsus-mode__title"><?php esc_html_e( 'Apps Script Webhook', 'wp-sheets-universal-sync' ); ?></span>
-							<span class="wpsus-mode__desc"><?php esc_html_e( 'Quick setup. Paste a small script in Google Apps Script and use the Web App URL.', 'wp-sheets-universal-sync' ); ?></span>
+							<span class="wpsus-mode__desc"><?php esc_html_e( 'Paste a Google Apps Script Web App URL.', 'wp-sheets-universal-sync' ); ?></span>
 						</span>
 					</label>
 					<label class="wpsus-mode">
 						<input type="radio" name="wpsus_settings[connection_mode]" value="service_account" <?php checked( 'service_account', $mode ); ?> />
 						<span class="wpsus-mode__body">
-							<span class="wpsus-mode__title"><?php esc_html_e( 'Service Account JSON', 'wp-sheets-universal-sync' ); ?></span>
-							<span class="wpsus-mode__desc"><?php esc_html_e( 'Direct Google Sheets API. Paste a service account key and share your sheet with its email.', 'wp-sheets-universal-sync' ); ?></span>
+							<span class="wpsus-mode__title"><?php esc_html_e( 'Service Account', 'wp-sheets-universal-sync' ); ?></span>
+							<span class="wpsus-mode__desc"><?php esc_html_e( 'Paste a JSON key and share the sheet with its email.', 'wp-sheets-universal-sync' ); ?></span>
 						</span>
 					</label>
 				</div>
 
-				<div class="wpsus-field">
-					<label for="wpsus-wiz-webhook"><?php esc_html_e( 'Apps Script Web App URL (for Webhook mode)', 'wp-sheets-universal-sync' ); ?></label>
-					<input type="url" id="wpsus-wiz-webhook" class="code" name="wpsus_settings[webhook_url]" value="<?php echo esc_attr( (string) $settings['webhook_url'] ); ?>" placeholder="https://script.google.com/macros/s/.../exec" />
-					<p class="description"><?php esc_html_e( 'The URL must end with /exec. Need the script? Open Help → Mode A.', 'wp-sheets-universal-sync' ); ?></p>
+				<div class="wpsus-method-panel" data-panel="oauth" <?php echo 'oauth' === $mode ? '' : 'hidden'; ?>>
+					<?php if ( $connected ) : ?>
+						<?php $this->render_oauth_status_box(); ?>
+					<?php else : ?>
+						<h2 class="wpsus-method-panel__title"><?php esc_html_e( 'Connect with Google', 'wp-sheets-universal-sync' ); ?></h2>
+						<p class="wpsus-method-lead"><?php esc_html_e( 'Paste the Client ID and Client Secret from your Google Cloud OAuth client (Web application type). Then click Connect with Google.', 'wp-sheets-universal-sync' ); ?></p>
+						<div class="wpsus-field">
+							<label for="wpsus-wiz-client-id"><?php esc_html_e( 'Google Client ID', 'wp-sheets-universal-sync' ); ?></label>
+							<input type="text" id="wpsus-wiz-client-id" class="code" name="wpsus_settings[oauth_client_id]" value="<?php echo esc_attr( (string) $settings['oauth_client_id'] ); ?>" placeholder="1234567890-abc.apps.googleusercontent.com" autocomplete="off" spellcheck="false" />
+						</div>
+						<div class="wpsus-field">
+							<label for="wpsus-wiz-client-secret"><?php esc_html_e( 'Google Client Secret', 'wp-sheets-universal-sync' ); ?></label>
+							<input type="password" id="wpsus-wiz-client-secret" name="wpsus_settings[oauth_client_secret]" value="" autocomplete="new-password" spellcheck="false" placeholder="<?php echo $has_secret ? esc_attr__( 'Saved. Leave blank to keep it.', 'wp-sheets-universal-sync' ) : esc_attr__( 'GOCSPX-...', 'wp-sheets-universal-sync' ); ?>" />
+							<p class="description"><?php echo $has_secret ? esc_html__( 'A Client Secret is saved. It stays hidden.', 'wp-sheets-universal-sync' ) : esc_html__( 'Found next to the Client ID in Google Cloud Console.', 'wp-sheets-universal-sync' ); ?></p>
+						</div>
+						<div class="wpsus-method-actions">
+							<button type="submit" name="wpsus_wizard_oauth_connect" value="1" class="wpsus-btn wpsus-btn--primary"><?php esc_html_e( 'Connect with Google', 'wp-sheets-universal-sync' ); ?> &rarr;</button>
+						</div>
+						<?php $this->render_oauth_help_steps(); ?>
+					<?php endif; ?>
 				</div>
 
-				<div class="wpsus-field">
-					<label for="wpsus-wiz-json"><?php esc_html_e( 'Service Account JSON (for Service Account mode)', 'wp-sheets-universal-sync' ); ?></label>
-					<textarea id="wpsus-wiz-json" class="code" rows="6" name="wpsus_settings[service_account_json]" autocomplete="off" spellcheck="false" placeholder='{"type":"service_account", ...}'><?php echo esc_textarea( (string) $settings['service_account_json'] ); ?></textarea>
-					<p class="description"><?php esc_html_e( 'Paste the full JSON key file. Share each target sheet with the client_email in the JSON (Editor access).', 'wp-sheets-universal-sync' ); ?></p>
+				<div class="wpsus-method-panel" data-panel="webhook" <?php echo 'webhook' === $mode ? '' : 'hidden'; ?>>
+					<h2 class="wpsus-method-panel__title"><?php esc_html_e( 'Apps Script Webhook', 'wp-sheets-universal-sync' ); ?></h2>
+					<p class="wpsus-method-lead"><?php esc_html_e( 'Paste the Web App URL of your Apps Script deployment. The URL must end with /exec. Need the script? Open Help → Mode A.', 'wp-sheets-universal-sync' ); ?></p>
+					<div class="wpsus-field">
+						<label for="wpsus-wiz-webhook"><?php esc_html_e( 'Apps Script Web App URL', 'wp-sheets-universal-sync' ); ?></label>
+						<input type="url" id="wpsus-wiz-webhook" class="code" name="wpsus_settings[webhook_url]" value="<?php echo esc_attr( (string) $settings['webhook_url'] ); ?>" placeholder="https://script.google.com/macros/s/.../exec" />
+					</div>
 				</div>
 
-				<div class="wpsus-wizard__actions">
-					<a class="wpsus-btn wpsus-btn--ghost" href="<?php echo esc_url( $this->page_url( WPSUS_Settings::WIZARD_SLUG, array( 'step' => 1 ) ) ); ?>">&larr; <?php esc_html_e( 'Back', 'wp-sheets-universal-sync' ); ?></a>
-					<button type="submit" class="wpsus-btn wpsus-btn--soft"><?php esc_html_e( 'Save manual mode & Continue', 'wp-sheets-universal-sync' ); ?> &rarr;</button>
+				<div class="wpsus-method-panel" data-panel="service_account" <?php echo 'service_account' === $mode ? '' : 'hidden'; ?>>
+					<h2 class="wpsus-method-panel__title"><?php esc_html_e( 'Service Account JSON', 'wp-sheets-universal-sync' ); ?></h2>
+					<p class="wpsus-method-lead"><?php esc_html_e( 'Paste the full JSON key file. Share each target sheet with the client_email in the JSON (Editor access).', 'wp-sheets-universal-sync' ); ?></p>
+					<div class="wpsus-field">
+						<label for="wpsus-wiz-json"><?php esc_html_e( 'Service Account JSON key', 'wp-sheets-universal-sync' ); ?></label>
+						<textarea id="wpsus-wiz-json" class="code" rows="5" name="wpsus_settings[service_account_json]" autocomplete="off" spellcheck="false" placeholder='{"type":"service_account", ...}'><?php echo esc_textarea( (string) $settings['service_account_json'] ); ?></textarea>
+					</div>
 				</div>
+			</div>
+
+			<div class="wpsus-wizard__actions">
+				<a class="wpsus-btn wpsus-btn--ghost" href="<?php echo esc_url( $back_url ); ?>">&larr; <?php esc_html_e( 'Back', 'wp-sheets-universal-sync' ); ?></a>
+				<button type="submit" class="wpsus-btn wpsus-btn--primary" data-wpsus-continue <?php echo ( 'oauth' === $mode && ! $connected ) ? 'hidden' : ''; ?>><?php esc_html_e( 'Save & Continue', 'wp-sheets-universal-sync' ); ?> &rarr;</button>
+			</div>
+		</form>
+
+		<?php if ( $connected ) : ?>
+			<form method="post" action="<?php echo esc_url( admin_url( 'admin.php' ) ); ?>" class="wpsus-oauth-disconnect wpsus-oauth-disconnect--center">
+				<?php wp_nonce_field( 'wpsus_oauth_disconnect', 'wpsus_oauth_disconnect_nonce' ); ?>
+				<input type="hidden" name="wpsus_oauth_return" value="wizard" />
+				<button type="submit" name="wpsus_oauth_disconnect" value="1" class="wpsus-btn wpsus-btn--soft wpsus-btn--sm"><?php esc_html_e( 'Disconnect Google account', 'wp-sheets-universal-sync' ); ?></button>
 			</form>
 		<?php endif; ?>
 		<?php
