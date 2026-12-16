@@ -1216,10 +1216,10 @@ class WPSUS_Admin_UI {
 				<label>
 					<span><?php esc_html_e( 'Form ID (* = all forms)', 'wp-sheets-universal-sync' ); ?></span>
 					<input type="text" class="wpsus-form-id-input" name="<?php echo esc_attr( $base_name ); ?>[form_id]" value="<?php echo esc_attr( $form_id ); ?>" placeholder="*" />
-					<select class="wpsus-form-picker" aria-label="<?php esc_attr_e( 'Pick a form from the selected plugin', 'wp-sheets-universal-sync' ); ?>">
-						<option value=""><?php esc_html_e( '— Pick a form (optional) —', 'wp-sheets-universal-sync' ); ?></option>
+					<select multiple size="4" class="wpsus-form-picker" aria-label="<?php esc_attr_e( 'Pick one or more forms from the selected plugin', 'wp-sheets-universal-sync' ); ?>">
 						<option value="*"><?php esc_html_e( 'All forms (*)', 'wp-sheets-universal-sync' ); ?></option>
 					</select>
+					<small class="description"><?php esc_html_e( 'Hold Ctrl (Cmd on Mac) to pick more than one form. The picked IDs are written to the box above.', 'wp-sheets-universal-sync' ); ?></small>
 				</label>
 
 				<label>
@@ -2139,10 +2139,10 @@ class WPSUS_Admin_UI {
 				<label>
 					<span><?php esc_html_e( 'Form ID (* = all forms)', 'wp-sheets-universal-sync' ); ?></span>
 					<input type="text" class="wpsus-form-id-input" name="<?php echo esc_attr( $base ); ?>[form_id]" value="*" placeholder="*" />
-					<select class="wpsus-form-picker" aria-label="<?php esc_attr_e( 'Pick a form from the selected plugin', 'wp-sheets-universal-sync' ); ?>">
-						<option value=""><?php esc_html_e( '— Pick a form (optional) —', 'wp-sheets-universal-sync' ); ?></option>
+					<select multiple size="4" class="wpsus-form-picker" aria-label="<?php esc_attr_e( 'Pick one or more forms from the selected plugin', 'wp-sheets-universal-sync' ); ?>">
 						<option value="*"><?php esc_html_e( 'All forms (*)', 'wp-sheets-universal-sync' ); ?></option>
 					</select>
+					<small class="description"><?php esc_html_e( 'Hold Ctrl (Cmd on Mac) to pick more than one form. The picked IDs are written to the box above.', 'wp-sheets-universal-sync' ); ?></small>
 				</label>
 				<label>
 					<span><?php esc_html_e( 'Google Spreadsheet ID', 'wp-sheets-universal-sync' ); ?></span>

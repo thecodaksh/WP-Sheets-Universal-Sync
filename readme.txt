@@ -4,7 +4,7 @@ Tags: google sheets, contact form 7, elementor, wpforms, gravity forms, ninja fo
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.4.1
+Stable tag: 1.4.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -69,6 +69,9 @@ Contact Form 7, Elementor Pro Forms, WPForms, Gravity Forms, and Ninja Forms.
 Yes. Add an OpenAI-compatible endpoint, model name, and API key in Settings > AI Summary. Then tick "Add AI Summary column" in a rule. AI is off by default.
 
 == Changelog ==
+
+= 1.4.2 =
+* Form picker now lets you pick more than one form. The picked IDs are saved as a comma-separated list.
 
 = 1.4.1 =
 * Form ID now has a picker that lists the forms of the selected form plugin.

@@ -112,15 +112,24 @@
 		var input = label ? label.querySelector('.wpsus-form-id-input') : null;
 		var provider = providerSelect ? providerSelect.value : '';
 		var current = input ? input.value.trim() : '';
+		var currentList = current === '' || current === '*'
+			? []
+			: current.split(',').map(function (id) {
+				return id.trim();
+			}).filter(function (id) {
+				return id !== '';
+			});
 
 		function reset(text) {
 			picker.innerHTML = '';
-			picker.appendChild(new Option(text, ''));
+			var option = new Option(text, '');
+			option.disabled = true;
+			picker.appendChild(option);
 		}
 
 		if (!provider || !window.wpsusAdmin) {
 			picker.disabled = true;
-			reset('— Pick a form (optional) —');
+			reset('Select a form plugin first');
 			return;
 		}
 
@@ -148,7 +157,6 @@
 				}
 				var forms = (json && json.success && json.data && json.data.forms) ? json.data.forms : [];
 				picker.innerHTML = '';
-				picker.appendChild(new Option('— Pick a form (optional) —', ''));
 				picker.appendChild(new Option('All forms (*)', '*'));
 				forms.forEach(function (form) {
 					picker.appendChild(new Option(form.title + ' (ID ' + form.id + ')', String(form.id)));
@@ -158,17 +166,13 @@
 					none.disabled = true;
 					picker.appendChild(none);
 				}
-				if (current) {
-					var hasCurrent = false;
-					Array.prototype.forEach.call(picker.options, function (option) {
-						if (option.value === current) {
-							hasCurrent = true;
-						}
-					});
-					if (hasCurrent) {
-						picker.value = current;
+				Array.prototype.forEach.call(picker.options, function (option) {
+					if (option.value === '*' && current === '*') {
+						option.selected = true;
+					} else if (currentList.indexOf(option.value) !== -1) {
+						option.selected = true;
 					}
-				}
+				});
 				picker.disabled = false;
 			})
 			.catch(function () {
@@ -176,7 +180,6 @@
 					return;
 				}
 				picker.innerHTML = '';
-				picker.appendChild(new Option('— Pick a form (optional) —', ''));
 				picker.appendChild(new Option('All forms (*)', '*'));
 				var failed = new Option('Could not load forms. Type the ID above.', '');
 				failed.disabled = true;
@@ -210,14 +213,30 @@
 		if (!target.classList.contains('wpsus-form-picker')) {
 			return;
 		}
-		if (target.value === '') {
-			return;
-		}
 		var label = target.parentNode;
 		var input = label ? label.querySelector('.wpsus-form-id-input') : null;
-		if (input) {
-			input.value = target.value;
+		if (!input) {
+			return;
 		}
+		var picked = Array.prototype.filter.call(target.options, function (option) {
+			return option.selected && option.value !== '';
+		}).map(function (option) {
+			return option.value;
+		});
+		if (picked.indexOf('*') !== -1) {
+			// "All forms" wins: clear the other picks.
+			Array.prototype.forEach.call(target.options, function (option) {
+				if (option.value !== '*') {
+					option.selected = false;
+				}
+			});
+			input.value = '*';
+			return;
+		}
+		if (!picked.length) {
+			return;
+		}
+		input.value = picked.join(',');
 	});
 
 	document.addEventListener('click', function (event) {

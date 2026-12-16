@@ -1939,3 +1939,11 @@ label .wpsus-form-picker {
 	width: 100%;
 	font-weight: 400;
 }
+
+label .wpsus-form-picker[multiple] {
+	padding: 4px 6px;
+}
+
+label .wpsus-form-picker[multiple] option {
+	padding: 3px 4px;
+}
