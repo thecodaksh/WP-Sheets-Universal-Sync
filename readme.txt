@@ -4,7 +4,7 @@ Tags: google sheets, contact form 7, elementor, wpforms, gravity forms, ninja fo
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.0
+Stable tag: 1.3.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -69,6 +69,12 @@ Contact Form 7, Elementor Pro Forms, WPForms, Gravity Forms, and Ninja Forms.
 Yes. Add an OpenAI-compatible endpoint, model name, and API key in Settings > AI Summary. Then tick "Add AI Summary column" in a rule. AI is off by default.
 
 == Changelog ==
+
+= 1.3.0 =
+* Added direct connect with Google (OAuth 2.0) in the Setup Wizard and Settings. Use your own Google Cloud OAuth client (Client ID + Client Secret).
+* New connection mode "Google account (OAuth 2.0)" uses the Google Sheets API with a saved refresh token.
+* Connect, disconnect, token refresh, and clear errors for cancelled sign-in, wrong redirect URI, and expired tokens.
+* Added "Google OAuth" source to Sync Logs.
 
 = 1.2.0 =
 * Added a first-time Setup Wizard with 6 steps: Welcome, Connection, Test, First rule, AI, Finish.

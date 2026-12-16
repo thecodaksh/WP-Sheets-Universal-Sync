@@ -1,4 +1,4 @@
-/* WP Sheets Universal Sync admin UI — v1.2.0 */
+/* WP Sheets Universal Sync admin UI — v1.3.0 */
 
 .wpsus-app {
 	--wpsus-bg: #f4f6fb;
@@ -1698,5 +1698,141 @@
 
 	.wpsus-wizard__actions .wpsus-btn {
 		width: 100%;
+	}
+}
+
+/* ---------------------------------------------------------------- Google OAuth */
+
+.wpsus-oauth-box {
+	display: flex;
+	align-items: flex-start;
+	gap: 12px;
+	padding: 14px 16px;
+	margin: 0 0 16px;
+	border: 1px solid var(--wpsus-line);
+	border-radius: 14px;
+	background: var(--wpsus-bg);
+}
+
+.wpsus-oauth-box--ok {
+	border-color: #bbf7d0;
+	background: var(--wpsus-green-soft);
+}
+
+.wpsus-oauth-box__icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 34px;
+	height: 34px;
+	flex: none;
+	border-radius: 10px;
+	background: var(--wpsus-surface);
+	color: var(--wpsus-primary);
+	box-shadow: var(--wpsus-shadow-sm);
+}
+
+.wpsus-oauth-box--ok .wpsus-oauth-box__icon {
+	color: var(--wpsus-green);
+}
+
+.wpsus-oauth-box strong {
+	display: block;
+	color: var(--wpsus-ink);
+	font-size: 14px;
+}
+
+.wpsus-oauth-box p {
+	margin: 4px 0 0;
+	color: var(--wpsus-muted);
+	font-size: 13px;
+}
+
+.wpsus-oauth-email {
+	display: inline-block;
+	margin-top: 2px;
+	font-weight: 600;
+	color: var(--wpsus-green);
+	word-break: break-all;
+}
+
+.wpsus-oauth-setup {
+	padding: 16px;
+	border: 1px solid var(--wpsus-line);
+	border-radius: 14px;
+	background: var(--wpsus-bg);
+}
+
+.wpsus-oauth-setup__title {
+	margin: 0 0 6px;
+	font-size: 16px;
+	font-weight: 700;
+	color: var(--wpsus-ink);
+}
+
+.wpsus-divider {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	margin: 22px 0 16px;
+	color: var(--wpsus-muted);
+	font-size: 12px;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.05em;
+}
+
+.wpsus-divider::before,
+.wpsus-divider::after {
+	content: "";
+	flex: 1;
+	height: 1px;
+	background: var(--wpsus-line);
+}
+
+.wpsus-oauth-help {
+	margin-top: 16px;
+	border: 1px solid var(--wpsus-line);
+	border-radius: 12px;
+	background: var(--wpsus-surface);
+	padding: 0 14px;
+}
+
+.wpsus-oauth-help summary {
+	cursor: pointer;
+	padding: 12px 0;
+	font-weight: 600;
+	color: var(--wpsus-ink);
+}
+
+.wpsus-oauth-help ol {
+	margin: 0 0 12px;
+	padding-left: 20px;
+	color: var(--wpsus-text);
+}
+
+.wpsus-oauth-help li {
+	margin-bottom: 6px;
+}
+
+.wpsus-oauth-help .wpsus-tip {
+	margin-bottom: 14px;
+}
+
+.wpsus-oauth-disconnect {
+	margin: 0 0 8px;
+}
+
+.wpsus-app .wpsus-oauth-help .wpsus-code {
+	margin: 8px 0 0;
+}
+
+@media (max-width: 600px) {
+	.wpsus-oauth-setup {
+		padding: 12px;
+	}
+
+	.wpsus-oauth-box {
+		padding: 12px;
 	}
 }

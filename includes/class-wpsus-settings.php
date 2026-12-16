@@ -58,6 +58,8 @@ class WPSUS_Settings {
 			'connection_mode'      => 'webhook',
 			'webhook_url'          => '',
 			'service_account_json' => '',
+			'oauth_client_id'      => '',
+			'oauth_client_secret'  => '',
 		);
 	}
 
@@ -103,6 +105,9 @@ class WPSUS_Settings {
 		}
 		if ( 'service_account' === $settings['connection_mode'] ) {
 			return '' !== trim( (string) $settings['service_account_json'] );
+		}
+		if ( 'oauth' === $settings['connection_mode'] ) {
+			return WPSUS_Google_OAuth::is_connected();
 		}
 		return '' !== trim( (string) $settings['webhook_url'] );
 	}
@@ -179,8 +184,24 @@ class WPSUS_Settings {
 		}
 
 		$mode = isset( $input['connection_mode'] ) ? sanitize_key( (string) $input['connection_mode'] ) : 'webhook';
-		if ( ! in_array( $mode, array( 'webhook', 'service_account' ), true ) ) {
+		if ( ! in_array( $mode, array( 'webhook', 'service_account', 'oauth' ), true ) ) {
 			$mode = 'webhook';
+		}
+
+		$previous_id     = isset( $previous['oauth_client_id'] ) ? (string) $previous['oauth_client_id'] : '';
+		$previous_secret = isset( $previous['oauth_client_secret'] ) ? (string) $previous['oauth_client_secret'] : '';
+
+		$oauth_client_id = isset( $input['oauth_client_id'] ) ? trim( sanitize_text_field( (string) $input['oauth_client_id'] ) ) : $previous_id;
+		if ( '' !== $oauth_client_id && ! preg_match( '/^[A-Za-z0-9._-]{8,250}$/', $oauth_client_id ) ) {
+			add_settings_error( self::OPTION, 'wpsus_oauth_client_id', __( 'The Google Client ID format is not valid. It usually ends with .apps.googleusercontent.com. The previous value was kept.', 'wp-sheets-universal-sync' ) );
+			$oauth_client_id = $previous_id;
+		}
+
+		$oauth_secret_input = isset( $input['oauth_client_secret'] ) ? trim( sanitize_text_field( (string) $input['oauth_client_secret'] ) ) : '';
+		$oauth_client_secret = '' !== $oauth_secret_input ? $oauth_secret_input : $previous_secret;
+		if ( '' !== $oauth_secret_input && ( strlen( $oauth_secret_input ) > 250 || preg_match( '/\s/', $oauth_secret_input ) ) ) {
+			add_settings_error( self::OPTION, 'wpsus_oauth_client_secret', __( 'The Google Client Secret format is not valid. The previous value was kept.', 'wp-sheets-universal-sync' ) );
+			$oauth_client_secret = $previous_secret;
 		}
 
 		$webhook_url = isset( $input['webhook_url'] ) ? esc_url_raw( trim( (string) $input['webhook_url'] ) ) : '';
@@ -218,6 +239,8 @@ class WPSUS_Settings {
 			'connection_mode'      => $mode,
 			'webhook_url'          => $webhook_url,
 			'service_account_json' => $json,
+			'oauth_client_id'      => $oauth_client_id,
+			'oauth_client_secret'  => $oauth_client_secret,
 		);
 	}
 
@@ -227,7 +250,7 @@ class WPSUS_Settings {
 	 * @return void
 	 */
 	public function render_connection_section() {
-		echo '<p>' . esc_html__( 'Choose one mode. The plugin uses only the selected mode. Use the Apps Script webhook for the fastest setup, or the Service Account JSON for direct Sheets API access.', 'wp-sheets-universal-sync' ) . '</p>';
+		echo '<p>' . esc_html__( 'Choose one mode. The plugin uses only the selected mode. Use the Google account (OAuth 2.0) card below for one-click connect. The Apps Script webhook and Service Account JSON stay available as manual modes.', 'wp-sheets-universal-sync' ) . '</p>';
 	}
 
 	/**
@@ -240,6 +263,11 @@ class WPSUS_Settings {
 		$mode     = isset( $settings['connection_mode'] ) ? $settings['connection_mode'] : 'webhook';
 		?>
 		<fieldset class="wpsus-radio-list">
+			<label>
+				<input type="radio" name="<?php echo esc_attr( self::OPTION ); ?>[connection_mode]" value="oauth" <?php checked( 'oauth', $mode ); ?> />
+				<?php esc_html_e( 'Google account (OAuth 2.0) — connect with the Google Account card below', 'wp-sheets-universal-sync' ); ?>
+			</label>
+			<br />
 			<label>
 				<input type="radio" name="<?php echo esc_attr( self::OPTION ); ?>[connection_mode]" value="webhook" <?php checked( 'webhook', $mode ); ?> />
 				<?php esc_html_e( 'Google Apps Script Webhook URL (quick setup)', 'wp-sheets-universal-sync' ); ?>

@@ -42,6 +42,7 @@ class WPSUS_Sync_Log {
 			'smtp'      => __( 'Email / SMTP', 'wp-sheets-universal-sync' ),
 			'plugin'    => __( 'Plugin', 'wp-sheets-universal-sync' ),
 			'ai'        => __( 'AI', 'wp-sheets-universal-sync' ),
+			'google'    => __( 'Google OAuth', 'wp-sheets-universal-sync' ),
 			'security'  => __( 'Security', 'wp-sheets-universal-sync' ),
 			'wordpress' => __( 'WordPress', 'wp-sheets-universal-sync' ),
 			'test'      => __( 'Test', 'wp-sheets-universal-sync' ),

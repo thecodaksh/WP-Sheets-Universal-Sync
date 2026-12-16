@@ -62,6 +62,7 @@ final class WPSUS_Plugin {
 	 * Constructor.
 	 */
 	private function __construct() {
+		new WPSUS_Google_OAuth();
 		$this->engine   = new WPSUS_Sync_Engine();
 		$this->manager  = new WPSUS_Form_Manager( $this->engine );
 		$this->settings = new WPSUS_Settings( $this->manager );

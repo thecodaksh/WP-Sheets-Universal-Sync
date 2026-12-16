@@ -2,9 +2,10 @@
 /**
  * Google Sheets connection layer.
  *
- * Supports two modes:
+ * Supports three modes:
  * 1. Apps Script Web App webhook URL (JSON POST).
  * 2. Google Sheets API v4 with a Service Account JSON key (JWT OAuth flow).
+ * 3. Google Sheets API v4 with a Google account (OAuth 2.0 refresh token).
  *
  * @package WP_Sheets_Universal_Sync
  */
@@ -51,7 +52,7 @@ class WPSUS_Google_Sheets {
 		$settings = WPSUS_Settings::get_settings();
 		$mode     = isset( $settings['connection_mode'] ) ? $settings['connection_mode'] : 'webhook';
 
-		if ( 'service_account' === $mode ) {
+		if ( 'service_account' === $mode || 'oauth' === $mode ) {
 			return $this->append_row_api( $spreadsheet_id, $sheet_name, $values );
 		}
 
@@ -224,13 +225,19 @@ class WPSUS_Google_Sheets {
 	}
 
 	/**
-	 * Get an OAuth2 access token for the service account.
+	 * Get an OAuth2 access token. Uses the connected Google account in OAuth mode,
+	 * or the service account JWT in Service Account mode.
 	 *
 	 * @param bool $force_refresh Skip cached token.
 	 * @return string|WP_Error
 	 */
 	private function get_access_token( $force_refresh = false ) {
 		$settings = WPSUS_Settings::get_settings();
+
+		if ( 'oauth' === $settings['connection_mode'] ) {
+			return WPSUS_Google_OAuth::get_access_token( $force_refresh );
+		}
+
 		$json     = isset( $settings['service_account_json'] ) ? trim( (string) $settings['service_account_json'] ) : '';
 
 		if ( '' === $json ) {
