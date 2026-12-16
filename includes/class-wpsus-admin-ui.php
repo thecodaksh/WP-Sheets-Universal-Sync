@@ -1418,7 +1418,13 @@ class WPSUS_Admin_UI {
 						</li>
 						<li><?php esc_html_e( 'Click Deploy → New deployment → Web app. Set "Execute as: Me" and "Who has access: Anyone". Deploy.', 'wp-sheets-universal-sync' ); ?></li>
 						<li><?php esc_html_e( 'Copy the Web App URL (ends with /exec), paste it in Settings, choose "Apps Script Webhook URL", and save.', 'wp-sheets-universal-sync' ); ?></li>
+						<li><?php esc_html_e( 'The Google account that deployed the script must be able to edit the sheet. If the sheet belongs to another account, share it with your account as Editor.', 'wp-sheets-universal-sync' ); ?></li>
+						<li><?php esc_html_e( 'The Spreadsheet ID is the text in the sheet URL between /d/ and /edit. Copy it from the sheet address bar. Check that the tab name exists in that sheet.', 'wp-sheets-universal-sync' ); ?></li>
 					</ol>
+					<div class="wpsus-tip">
+						<?php $this->icon( 'alert' ); ?>
+						<span><?php esc_html_e( 'If the test returns "could not open the spreadsheet", the sheet is not shared with the account that deployed the script, the Spreadsheet ID is wrong, or the tab name does not exist.', 'wp-sheets-universal-sync' ); ?></span>
+					</div>
 				</details>
 
 				<details class="wpsus-help">

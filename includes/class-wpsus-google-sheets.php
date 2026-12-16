@@ -109,13 +109,27 @@ class WPSUS_Google_Sheets {
 		$code = (int) wp_remote_retrieve_response_code( $response );
 		$body = (string) wp_remote_retrieve_body( $response );
 
+		$plain = trim( preg_replace( '/\s+/', ' ', html_entity_decode( wp_strip_all_tags( $body ), ENT_QUOTES, 'UTF-8' ) ) );
+
 		if ( $code < 200 || $code >= 300 ) {
+			if ( preg_match( '/(unable to open the file|DriveSorry|Page not found)/i', $plain ) ) {
+				return new WP_Error( 'wpsus_webhook_open', __( 'Apps Script could not open the spreadsheet. Check three things: 1) The Spreadsheet ID is correct (it is the text in the sheet URL between /d/ and /edit). 2) The Google account that deployed the script can edit the sheet. If the sheet belongs to another account, share it with Editor access. 3) The tab name exists in that sheet, for example Sheet1. Then run the test again.', 'wp-sheets-universal-sync' ) );
+			}
+			if ( 401 === $code || 403 === $code ) {
+				return new WP_Error( 'wpsus_webhook_access', __( 'Apps Script refused the request. Open the Apps Script deployment, set "Execute as: Me" and "Who has access: Anyone", deploy again, then paste the new URL that ends with /exec.', 'wp-sheets-universal-sync' ) );
+			}
 			/* translators: 1: HTTP status code, 2: response body snippet. */
-			return new WP_Error( 'wpsus_webhook_status', sprintf( __( 'Apps Script returned HTTP %1$d: %2$s', 'wp-sheets-universal-sync' ), $code, substr( wp_strip_all_tags( $body ), 0, 300 ) ) );
+			return new WP_Error( 'wpsus_webhook_status', sprintf( __( 'Apps Script returned HTTP %1$d: %2$s', 'wp-sheets-universal-sync' ), $code, substr( $plain, 0, 300 ) ) );
+		}
+
+		$decoded = json_decode( $body, true );
+
+		// A web page instead of JSON means the deployment does not allow public access.
+		if ( ! is_array( $decoded ) && preg_match( '/<(html|!doctype)/i', $body ) ) {
+			return new WP_Error( 'wpsus_webhook_html', __( 'Apps Script returned a web page, not a JSON reply. Deploy the web app again with "Execute as: Me" and "Who has access: Anyone", then paste the URL that ends with /exec.', 'wp-sheets-universal-sync' ) );
 		}
 
 		// Apps Script returns JSON. Treat an explicit "success": false as an error.
-		$decoded = json_decode( $body, true );
 		if ( is_array( $decoded ) && array_key_exists( 'success', $decoded ) && ! $decoded['success'] ) {
 			$message = isset( $decoded['message'] ) ? (string) $decoded['message'] : __( 'Apps Script reported a failure.', 'wp-sheets-universal-sync' );
 			return new WP_Error( 'wpsus_webhook_failed', $message );
