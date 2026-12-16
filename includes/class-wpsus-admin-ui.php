@@ -50,6 +50,7 @@ class WPSUS_Admin_UI {
 		add_action( 'admin_init', array( $this, 'handle_oauth_actions' ) );
 		add_action( 'admin_init', array( $this, 'handle_relaunch' ) );
 		add_action( 'admin_init', array( $this, 'maybe_redirect_to_wizard' ), 30 );
+		add_action( 'wp_ajax_wpsus_get_forms', array( $this, 'ajax_get_forms' ) );
 	}
 
 	/* ---------------------------------------------------------------------
@@ -438,6 +439,48 @@ class WPSUS_Admin_UI {
 			WPSUS_Google_OAuth::set_notice( 'success', __( 'Google account disconnected.', 'wp-sheets-universal-sync' ) );
 			$this->redirect_oauth_target( $return );
 		}
+	}
+
+	/**
+	 * AJAX: list the forms of one provider for the Form ID picker.
+	 *
+	 * @return void
+	 */
+	public function ajax_get_forms() {
+		if ( ! check_ajax_referer( 'wpsus_admin_nonce', 'nonce', false ) ) {
+			wp_send_json_error( array( 'message' => __( 'Security check failed. Reload the page and try again.', 'wp-sheets-universal-sync' ) ), 403 );
+		}
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Permission denied.', 'wp-sheets-universal-sync' ) ), 403 );
+		}
+
+		$slug      = isset( $_POST['provider'] ) ? sanitize_key( wp_unslash( $_POST['provider'] ) ) : '';
+		$providers = $this->manager->get_providers();
+		if ( '' === $slug || ! isset( $providers[ $slug ] ) ) {
+			wp_send_json_error( array( 'message' => __( 'Unknown form provider.', 'wp-sheets-universal-sync' ) ) );
+		}
+
+		$forms = array();
+		try {
+			$forms = $providers[ $slug ]->get_forms();
+		} catch ( Throwable $e ) {
+			unset( $e );
+		}
+
+		$clean = array();
+		foreach ( (array) $forms as $form ) {
+			if ( ! is_array( $form ) || empty( $form['id'] ) ) {
+				continue;
+			}
+			$id    = (string) $form['id'];
+			$title = isset( $form['title'] ) && '' !== (string) $form['title'] ? (string) $form['title'] : $id;
+			$clean[] = array(
+				'id'    => $id,
+				'title' => $title,
+			);
+		}
+
+		wp_send_json_success( array( 'forms' => $clean ) );
 	}
 
 	/**
@@ -1172,7 +1215,11 @@ class WPSUS_Admin_UI {
 
 				<label>
 					<span><?php esc_html_e( 'Form ID (* = all forms)', 'wp-sheets-universal-sync' ); ?></span>
-					<input type="text" name="<?php echo esc_attr( $base_name ); ?>[form_id]" value="<?php echo esc_attr( $form_id ); ?>" placeholder="*" />
+					<input type="text" class="wpsus-form-id-input" name="<?php echo esc_attr( $base_name ); ?>[form_id]" value="<?php echo esc_attr( $form_id ); ?>" placeholder="*" />
+					<select class="wpsus-form-picker" aria-label="<?php esc_attr_e( 'Pick a form from the selected plugin', 'wp-sheets-universal-sync' ); ?>">
+						<option value=""><?php esc_html_e( '— Pick a form (optional) —', 'wp-sheets-universal-sync' ); ?></option>
+						<option value="*"><?php esc_html_e( 'All forms (*)', 'wp-sheets-universal-sync' ); ?></option>
+					</select>
 				</label>
 
 				<label>
@@ -2065,7 +2112,7 @@ class WPSUS_Admin_UI {
 			<div class="wpsus-grid">
 				<label>
 					<span><?php esc_html_e( 'Form provider', 'wp-sheets-universal-sync' ); ?></span>
-					<select name="<?php echo esc_attr( $base ); ?>[provider]">
+					<select name="<?php echo esc_attr( $base ); ?>[provider]" class="wpsus-provider-select">
 						<option value=""><?php esc_html_e( '— Select provider —', 'wp-sheets-universal-sync' ); ?></option>
 						<?php foreach ( $this->manager->get_rule_provider_choices() as $slug => $label ) : ?>
 							<option value="<?php echo esc_attr( $slug ); ?>" <?php selected( $detected, $slug ); ?>><?php echo esc_html( $label ); ?></option>
@@ -2091,7 +2138,11 @@ class WPSUS_Admin_UI {
 				</label>
 				<label>
 					<span><?php esc_html_e( 'Form ID (* = all forms)', 'wp-sheets-universal-sync' ); ?></span>
-					<input type="text" name="<?php echo esc_attr( $base ); ?>[form_id]" value="*" placeholder="*" />
+					<input type="text" class="wpsus-form-id-input" name="<?php echo esc_attr( $base ); ?>[form_id]" value="*" placeholder="*" />
+					<select class="wpsus-form-picker" aria-label="<?php esc_attr_e( 'Pick a form from the selected plugin', 'wp-sheets-universal-sync' ); ?>">
+						<option value=""><?php esc_html_e( '— Pick a form (optional) —', 'wp-sheets-universal-sync' ); ?></option>
+						<option value="*"><?php esc_html_e( 'All forms (*)', 'wp-sheets-universal-sync' ); ?></option>
+					</select>
 				</label>
 				<label>
 					<span><?php esc_html_e( 'Google Spreadsheet ID', 'wp-sheets-universal-sync' ); ?></span>

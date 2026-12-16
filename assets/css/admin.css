@@ -1931,3 +1931,11 @@
 		padding: 14px;
 	}
 }
+
+/* ---------------------------------------------------------------- Form picker */
+
+label .wpsus-form-picker {
+	margin-top: 8px;
+	width: 100%;
+	font-weight: 400;
+}

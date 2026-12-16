@@ -64,6 +64,11 @@
 
 		container.appendChild(ruleEl);
 		updateEmptyMessage();
+
+		var newPicker = ruleEl.querySelector('.wpsus-form-picker');
+		if (newPicker) {
+			fillFormPicker(newPicker);
+		}
 	}
 
 	function addMapRow(ruleEl) {
@@ -91,6 +96,129 @@
 		}
 		rows.setAttribute('data-next-map', String(nextMap + 1));
 	}
+
+	/**
+	 * Load the forms of the provider shown next to a Form ID picker.
+	 *
+	 * @param {HTMLSelectElement} picker Picker select.
+	 */
+	function fillFormPicker(picker) {
+		if (!picker) {
+			return;
+		}
+		var scope = picker.closest('.wpsus-rule') || picker.closest('form');
+		var providerSelect = scope ? scope.querySelector('.wpsus-provider-select') : null;
+		var label = picker.parentNode;
+		var input = label ? label.querySelector('.wpsus-form-id-input') : null;
+		var provider = providerSelect ? providerSelect.value : '';
+		var current = input ? input.value.trim() : '';
+
+		function reset(text) {
+			picker.innerHTML = '';
+			picker.appendChild(new Option(text, ''));
+		}
+
+		if (!provider || !window.wpsusAdmin) {
+			picker.disabled = true;
+			reset('— Pick a form (optional) —');
+			return;
+		}
+
+		var seq = (parseInt(picker.getAttribute('data-seq') || '0', 10) || 0) + 1;
+		picker.setAttribute('data-seq', String(seq));
+		picker.disabled = true;
+		reset('Loading forms…');
+
+		var body = new FormData();
+		body.append('action', 'wpsus_get_forms');
+		body.append('nonce', window.wpsusAdmin.nonce);
+		body.append('provider', provider);
+
+		fetch(window.wpsusAdmin.ajaxUrl, {
+			method: 'POST',
+			credentials: 'same-origin',
+			body: body
+		})
+			.then(function (response) {
+				return response.json();
+			})
+			.then(function (json) {
+				if (picker.getAttribute('data-seq') !== String(seq)) {
+					return;
+				}
+				var forms = (json && json.success && json.data && json.data.forms) ? json.data.forms : [];
+				picker.innerHTML = '';
+				picker.appendChild(new Option('— Pick a form (optional) —', ''));
+				picker.appendChild(new Option('All forms (*)', '*'));
+				forms.forEach(function (form) {
+					picker.appendChild(new Option(form.title + ' (ID ' + form.id + ')', String(form.id)));
+				});
+				if (!forms.length) {
+					var none = new Option('No forms found. Type the ID above.', '');
+					none.disabled = true;
+					picker.appendChild(none);
+				}
+				if (current) {
+					var hasCurrent = false;
+					Array.prototype.forEach.call(picker.options, function (option) {
+						if (option.value === current) {
+							hasCurrent = true;
+						}
+					});
+					if (hasCurrent) {
+						picker.value = current;
+					}
+				}
+				picker.disabled = false;
+			})
+			.catch(function () {
+				if (picker.getAttribute('data-seq') !== String(seq)) {
+					return;
+				}
+				picker.innerHTML = '';
+				picker.appendChild(new Option('— Pick a form (optional) —', ''));
+				picker.appendChild(new Option('All forms (*)', '*'));
+				var failed = new Option('Could not load forms. Type the ID above.', '');
+				failed.disabled = true;
+				picker.appendChild(failed);
+				picker.disabled = false;
+			});
+	}
+
+	function initFormPickers() {
+		document.querySelectorAll('.wpsus-form-picker').forEach(function (picker) {
+			fillFormPicker(picker);
+		});
+	}
+
+	document.addEventListener('change', function (event) {
+		var target = event.target;
+		if (!target || !target.classList) {
+			return;
+		}
+
+		// Provider change: reload the Form ID picker with that plugin's forms.
+		if (target.classList.contains('wpsus-provider-select')) {
+			var scope = target.closest('.wpsus-rule') || target.closest('form');
+			var picker = scope ? scope.querySelector('.wpsus-form-picker') : null;
+			if (picker) {
+				fillFormPicker(picker);
+			}
+			return;
+		}
+
+		if (!target.classList.contains('wpsus-form-picker')) {
+			return;
+		}
+		if (target.value === '') {
+			return;
+		}
+		var label = target.parentNode;
+		var input = label ? label.querySelector('.wpsus-form-id-input') : null;
+		if (input) {
+			input.value = target.value;
+		}
+	});
 
 	document.addEventListener('click', function (event) {
 		var target = event.target;
@@ -176,10 +304,15 @@
 		});
 	}
 
-	if (document.readyState === 'loading') {
-		document.addEventListener('DOMContentLoaded', initConnectionPanels);
-	} else {
+	function initAdminUi() {
 		initConnectionPanels();
+		initFormPickers();
+	}
+
+	if (document.readyState === 'loading') {
+		document.addEventListener('DOMContentLoaded', initAdminUi);
+	} else {
+		initAdminUi();
 	}
 
 	function copySnippet(button) {

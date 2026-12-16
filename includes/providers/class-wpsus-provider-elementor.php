@@ -37,6 +37,80 @@ class WPSUS_Provider_Elementor extends WPSUS_Abstract_Provider {
 	}
 
 	/**
+	 * List Elementor Pro forms found in Elementor page data.
+	 *
+	 * The form ID follows the submission hook: the form's custom ID when set,
+	 * otherwise the page ID.
+	 *
+	 * @return array<int,array{id:string,title:string}>
+	 */
+	public function get_forms() {
+		global $wpdb;
+		$found = array();
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- small admin lookup.
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key = %s AND meta_value LIKE %s LIMIT 300",
+				'_elementor_data',
+				'%widgetType%form%'
+			)
+		);
+
+		foreach ( (array) $rows as $row ) {
+			$raw = $row->meta_value;
+			if ( is_string( $raw ) ) {
+				$data = json_decode( $raw, true );
+				if ( ! is_array( $data ) ) {
+					$maybe = maybe_unserialize( $raw );
+					$data  = is_string( $maybe ) ? json_decode( $maybe, true ) : $maybe;
+				}
+			} else {
+				$data = $raw;
+			}
+			if ( is_array( $data ) ) {
+				$this->collect_elementor_forms( $data, (int) $row->post_id, $found );
+			}
+		}
+
+		return array_values( $found );
+	}
+
+	/**
+	 * Walk Elementor element data and collect form widgets.
+	 *
+	 * @param array $elements Element list.
+	 * @param int   $post_id  Page or template ID.
+	 * @param array $found    Collected forms keyed by ID.
+	 * @return void
+	 */
+	private function collect_elementor_forms( array $elements, $post_id, array &$found ) {
+		$page_title = get_the_title( $post_id );
+		foreach ( $elements as $element ) {
+			if ( ! is_array( $element ) ) {
+				continue;
+			}
+			if ( isset( $element['widgetType'] ) && 'form' === $element['widgetType'] ) {
+				$settings = isset( $element['settings'] ) && is_array( $element['settings'] ) ? $element['settings'] : array();
+				$id       = ! empty( $settings['id'] ) ? (string) $settings['id'] : (string) $post_id;
+				$title    = ! empty( $settings['form_name'] ) ? (string) $settings['form_name'] : $page_title;
+				if ( '' === $title ) {
+					$title = __( 'Elementor Form', 'wp-sheets-universal-sync' );
+				}
+				if ( '' !== $id && ! isset( $found[ $id ] ) ) {
+					$found[ $id ] = array(
+						'id'    => $id,
+						'title' => $title,
+					);
+				}
+			}
+			if ( ! empty( $element['elements'] ) && is_array( $element['elements'] ) ) {
+				$this->collect_elementor_forms( $element['elements'], $post_id, $found );
+			}
+		}
+	}
+
+	/**
 	 * Register the Elementor Pro Forms hook.
 	 *
 	 * @param WPSUS_Form_Manager $manager Manager.

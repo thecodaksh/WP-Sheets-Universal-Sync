@@ -37,6 +37,31 @@ class WPSUS_Provider_GravityForms extends WPSUS_Abstract_Provider {
 	}
 
 	/**
+	 * List Gravity Forms forms.
+	 *
+	 * @return array<int,array{id:string,title:string}>
+	 */
+	public function get_forms() {
+		$forms = array();
+		if ( ! class_exists( 'GFAPI' ) || ! method_exists( 'GFAPI', 'get_forms' ) ) {
+			return $forms;
+		}
+		$list = GFAPI::get_forms();
+		if ( ! is_array( $list ) ) {
+			return $forms;
+		}
+		foreach ( $list as $form ) {
+			if ( is_array( $form ) && ! empty( $form['id'] ) ) {
+				$forms[] = array(
+					'id'    => (string) $form['id'],
+					'title' => ! empty( $form['title'] ) ? (string) $form['title'] : (string) $form['id'],
+				);
+			}
+		}
+		return $forms;
+	}
+
+	/**
 	 * Register the Gravity Forms hook.
 	 *
 	 * @param WPSUS_Form_Manager $manager Manager.

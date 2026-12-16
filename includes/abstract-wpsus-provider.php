@@ -12,6 +12,15 @@ if ( ! defined( 'ABSPATH' ) ) {
 abstract class WPSUS_Abstract_Provider implements WPSUS_Form_Provider_Interface {
 
 	/**
+	 * List the forms of this plugin for the admin form picker.
+	 *
+	 * @return array<int,array{id:string,title:string}>
+	 */
+	public function get_forms() {
+		return array();
+	}
+
+	/**
 	 * Build the normalized submission array.
 	 *
 	 * Standard shape:

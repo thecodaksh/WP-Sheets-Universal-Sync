@@ -45,4 +45,11 @@ interface WPSUS_Form_Provider_Interface {
 	 * @return void
 	 */
 	public function register_hooks( $manager );
+
+	/**
+	 * List the forms of this plugin for the admin form picker.
+	 *
+	 * @return array<int,array{id:string,title:string}>
+	 */
+	public function get_forms();
 }

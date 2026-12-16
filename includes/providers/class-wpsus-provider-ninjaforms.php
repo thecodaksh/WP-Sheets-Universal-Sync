@@ -37,6 +37,30 @@ class WPSUS_Provider_NinjaForms extends WPSUS_Abstract_Provider {
 	}
 
 	/**
+	 * List saved Ninja Forms forms.
+	 *
+	 * @return array<int,array{id:string,title:string}>
+	 */
+	public function get_forms() {
+		global $wpdb;
+		$forms = array();
+		$table = $wpdb->prefix . 'nf3_forms';
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- small admin lookup.
+		if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) !== $table ) {
+			return $forms;
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from prefix.
+		$rows = $wpdb->get_results( "SELECT id, title FROM {$table} ORDER BY id ASC LIMIT 200" );
+		foreach ( (array) $rows as $row ) {
+			$forms[] = array(
+				'id'    => (string) $row->id,
+				'title' => '' !== (string) $row->title ? (string) $row->title : (string) $row->id,
+			);
+		}
+		return $forms;
+	}
+
+	/**
 	 * Register the Ninja Forms hook.
 	 *
 	 * @param WPSUS_Form_Manager $manager Manager.

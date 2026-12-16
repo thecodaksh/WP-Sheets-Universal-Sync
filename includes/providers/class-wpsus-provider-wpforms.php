@@ -37,6 +37,34 @@ class WPSUS_Provider_WPForms extends WPSUS_Abstract_Provider {
 	}
 
 	/**
+	 * List saved WPForms forms.
+	 *
+	 * @return array<int,array{id:string,title:string}>
+	 */
+	public function get_forms() {
+		$forms = array();
+		if ( ! post_type_exists( 'wpforms' ) ) {
+			return $forms;
+		}
+		$posts = get_posts(
+			array(
+				'post_type'   => 'wpforms',
+				'post_status' => 'publish',
+				'numberposts' => 200,
+				'orderby'     => 'title',
+				'order'       => 'ASC',
+			)
+		);
+		foreach ( $posts as $post ) {
+			$forms[] = array(
+				'id'    => (string) $post->ID,
+				'title' => get_the_title( $post ),
+			);
+		}
+		return $forms;
+	}
+
+	/**
 	 * Register the WPForms hook.
 	 *
 	 * @param WPSUS_Form_Manager $manager Manager.
