@@ -107,6 +107,21 @@ class WPSUS_Google_OAuth {
 	}
 
 	/**
+	 * Google accepts only https:// redirect URIs, plus http://localhost and http://127.0.0.1.
+	 *
+	 * @return bool
+	 */
+	public static function redirect_is_secure() {
+		$parts  = wp_parse_url( self::redirect_uri() );
+		$scheme = isset( $parts['scheme'] ) ? strtolower( (string) $parts['scheme'] ) : '';
+		$host   = isset( $parts['host'] ) ? strtolower( (string) $parts['host'] ) : '';
+		if ( 'https' === $scheme ) {
+			return true;
+		}
+		return in_array( $host, array( 'localhost', '127.0.0.1', '::1' ), true );
+	}
+
+	/**
 	 * Build the Google consent URL and store a one-time state value.
 	 *
 	 * @param string $return Where to go after the callback: wizard or settings.
@@ -116,6 +131,10 @@ class WPSUS_Google_OAuth {
 		$client = self::get_client();
 		if ( '' === $client['client_id'] || '' === $client['client_secret'] ) {
 			return new WP_Error( 'wpsus_oauth_no_client', __( 'Enter the Google Client ID and Client Secret first.', 'wp-sheets-universal-sync' ) );
+		}
+
+		if ( ! self::redirect_is_secure() ) {
+			return new WP_Error( 'wpsus_oauth_https', __( 'Google OAuth needs the site address to start with https:// (localhost is also allowed). Your site uses http://, so Google blocks the sign-in. Open the site with HTTPS, then click Connect with Google again.', 'wp-sheets-universal-sync' ) );
 		}
 
 		$return = in_array( $return, array( 'wizard', 'settings' ), true ) ? $return : 'settings';

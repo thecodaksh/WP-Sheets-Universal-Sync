@@ -525,6 +525,22 @@ class WPSUS_Admin_UI {
 	}
 
 	/**
+	 * Warning shown when the site is not on HTTPS, which Google OAuth blocks.
+	 *
+	 * @return void
+	 */
+	private function render_oauth_https_warning() {
+		if ( WPSUS_Google_OAuth::redirect_is_secure() ) {
+			return;
+		}
+		?>
+		<div class="wpsus-alert wpsus-alert--warning" role="alert">
+			<p><?php esc_html_e( 'Google blocks sign-in from an http:// site. Open this site with https:// first (for example, enable SSL in Local or in your hosting panel), then try again. You can also use a manual connection mode below.', 'wp-sheets-universal-sync' ); ?></p>
+		</div>
+		<?php
+	}
+
+	/**
 	 * Setup instructions for the Google Cloud OAuth client.
 	 *
 	 * @return void
@@ -533,6 +549,7 @@ class WPSUS_Admin_UI {
 		?>
 		<details class="wpsus-oauth-help">
 			<summary><?php esc_html_e( 'How to get the Client ID and Client Secret', 'wp-sheets-universal-sync' ); ?></summary>
+			<?php $this->render_oauth_https_warning(); ?>
 			<ol>
 				<li><?php esc_html_e( 'Open console.cloud.google.com and select your project.', 'wp-sheets-universal-sync' ); ?></li>
 				<li><?php esc_html_e( 'Go to APIs & Services → Library, search "Google Sheets API", and click Enable.', 'wp-sheets-universal-sync' ); ?></li>
@@ -580,6 +597,7 @@ class WPSUS_Admin_UI {
 			<?php endif; ?>
 
 			<?php $this->render_oauth_status_box(); ?>
+			<?php $this->render_oauth_https_warning(); ?>
 
 			<?php if ( $connected ) : ?>
 				<form method="post" action="<?php echo esc_url( $this->page_url( WPSUS_Settings::PAGE_SLUG ) ); ?>" class="wpsus-form-actions">
@@ -1855,6 +1873,7 @@ class WPSUS_Admin_UI {
 					<?php else : ?>
 						<h2 class="wpsus-method-panel__title"><?php esc_html_e( 'Connect with Google', 'wp-sheets-universal-sync' ); ?></h2>
 						<p class="wpsus-method-lead"><?php esc_html_e( 'Paste the Client ID and Client Secret from your Google Cloud OAuth client (Web application type). Then click Connect with Google.', 'wp-sheets-universal-sync' ); ?></p>
+						<?php $this->render_oauth_https_warning(); ?>
 						<div class="wpsus-field">
 							<label for="wpsus-wiz-client-id"><?php esc_html_e( 'Google Client ID', 'wp-sheets-universal-sync' ); ?></label>
 							<input type="text" id="wpsus-wiz-client-id" class="code" name="wpsus_settings[oauth_client_id]" value="<?php echo esc_attr( (string) $settings['oauth_client_id'] ); ?>" placeholder="1234567890-abc.apps.googleusercontent.com" autocomplete="off" spellcheck="false" />

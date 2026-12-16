@@ -368,6 +368,12 @@
 	color: #991b1b;
 }
 
+.wpsus-alert--warning {
+	background: #fffbeb;
+	border-color: #fde68a;
+	color: #92400e;
+}
+
 /* ---------------------------------------------------------------- Stat cards */
 
 .wpsus-stats {
