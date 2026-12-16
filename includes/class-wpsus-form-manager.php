@@ -91,6 +91,72 @@ class WPSUS_Form_Manager {
 	}
 
 	/**
+	 * Providers whose form plugin is active on this site.
+	 *
+	 * @return array<string,string> Slug => label.
+	 */
+	public function get_active_providers() {
+		$active = array();
+		foreach ( $this->providers as $slug => $provider ) {
+			try {
+				if ( $provider->is_available() ) {
+					$active[ $slug ] = $provider->get_label();
+				}
+			} catch ( Throwable $e ) {
+				unset( $e );
+			}
+		}
+		return $active;
+	}
+
+	/**
+	 * Pick the form provider to preselect in a new rule.
+	 *
+	 * One active plugin: use it. Several active plugins: use the provider from
+	 * the latest sync log entry when it is still active. Otherwise return ''.
+	 *
+	 * @return string Provider slug or empty string.
+	 */
+	public function detect_provider() {
+		$active = $this->get_active_providers();
+		if ( empty( $active ) ) {
+			return '';
+		}
+		if ( 1 === count( $active ) ) {
+			return (string) key( $active );
+		}
+
+		$logs = WPSUS_Sync_Log::get_logs( 15 );
+		foreach ( (array) $logs as $log ) {
+			$slug = isset( $log->form_provider ) ? (string) $log->form_provider : '';
+			if ( '' !== $slug && isset( $active[ $slug ] ) ) {
+				return $slug;
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * Provider choices for rule forms. Active plugins come first and are marked.
+	 *
+	 * @return array<string,string>
+	 */
+	public function get_rule_provider_choices() {
+		$active  = $this->get_active_providers();
+		$choices = array();
+		$others  = array();
+		foreach ( $this->get_provider_choices() as $slug => $label ) {
+			if ( isset( $active[ $slug ] ) ) {
+				/* translators: %s: form plugin name. */
+				$choices[ $slug ] = sprintf( __( '%s (active)', 'wp-sheets-universal-sync' ), $label );
+			} else {
+				$others[ $slug ] = $label;
+			}
+		}
+		return $choices + $others;
+	}
+
+	/**
 	 * Hook only the providers whose form plugin is active.
 	 *
 	 * @return void

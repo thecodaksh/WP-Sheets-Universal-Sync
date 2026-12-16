@@ -1060,6 +1060,42 @@ class WPSUS_Admin_UI {
 					</span>
 				</div>
 
+				<?php $active_forms = $this->manager->get_active_providers(); ?>
+				<?php if ( empty( $rules ) ) : ?>
+					<?php if ( ! empty( $active_forms ) ) : ?>
+						<div class="wpsus-tip">
+							<?php $this->icon( 'check' ); ?>
+							<span>
+								<?php
+								$detected = $this->manager->detect_provider();
+								if ( '' !== $detected && isset( $active_forms[ $detected ] ) ) {
+									echo esc_html(
+										sprintf(
+											/* translators: %s: form plugin name. */
+											__( 'Detected form plugin: %s. New rules select it for you.', 'wp-sheets-universal-sync' ),
+											$active_forms[ $detected ]
+										)
+									);
+								} else {
+									echo esc_html(
+										sprintf(
+											/* translators: %s: comma-separated form plugin names. */
+											__( 'Active form plugins: %s. Pick the one you use in each rule.', 'wp-sheets-universal-sync' ),
+											implode( ', ', $active_forms )
+										)
+									);
+								}
+								?>
+							</span>
+						</div>
+					<?php else : ?>
+						<div class="wpsus-tip">
+							<?php $this->icon( 'alert' ); ?>
+							<span><?php esc_html_e( 'No supported form plugin is active yet. Activate Contact Form 7, Elementor Pro Forms, WPForms, Gravity Forms, or Ninja Forms.', 'wp-sheets-universal-sync' ); ?></span>
+						</div>
+					<?php endif; ?>
+				<?php endif; ?>
+
 				<form method="post" action="">
 					<?php wp_nonce_field( 'wpsus_save_rules', 'wpsus_rules_nonce' ); ?>
 					<div id="wpsus-rules-container">
@@ -1100,6 +1136,10 @@ class WPSUS_Admin_UI {
 	 */
 	private function render_rule( array $rule, $index ) {
 		$provider  = isset( $rule['provider'] ) ? (string) $rule['provider'] : '';
+		if ( '' === $provider && '__RULE__' === (string) $index ) {
+			// New rule added with "+ Add Rule": preselect the detected form plugin.
+			$provider = $this->manager->detect_provider();
+		}
 		$form_id   = isset( $rule['form_id'] ) ? (string) $rule['form_id'] : '';
 		$sheet_id  = isset( $rule['spreadsheet_id'] ) ? (string) $rule['spreadsheet_id'] : '';
 		$sheet     = isset( $rule['sheet_name'] ) ? (string) $rule['sheet_name'] : '';
@@ -1124,7 +1164,7 @@ class WPSUS_Admin_UI {
 					<span><?php esc_html_e( 'Form provider', 'wp-sheets-universal-sync' ); ?></span>
 					<select name="<?php echo esc_attr( $base_name ); ?>[provider]" class="wpsus-provider-select">
 						<option value=""><?php esc_html_e( '— Select provider —', 'wp-sheets-universal-sync' ); ?></option>
-						<?php foreach ( $this->manager->get_provider_choices() as $slug => $label ) : ?>
+						<?php foreach ( $this->manager->get_rule_provider_choices() as $slug => $label ) : ?>
 							<option value="<?php echo esc_attr( $slug ); ?>" <?php selected( $provider, $slug ); ?>><?php echo esc_html( $label ); ?></option>
 						<?php endforeach; ?>
 					</select>
@@ -1999,6 +2039,8 @@ class WPSUS_Admin_UI {
 		$first_id  = ! empty( $rules[0]['spreadsheet_id'] ) ? (string) $rules[0]['spreadsheet_id'] : '';
 		$first_tab = ! empty( $rules[0]['sheet_name'] ) ? (string) $rules[0]['sheet_name'] : '';
 		$base      = 'wpsus_rules[rules][0]';
+		$detected  = $this->manager->detect_provider();
+		$active_forms = $this->manager->get_active_providers();
 		?>
 		<div class="wpsus-wizard__head">
 			<h1><?php esc_html_e( 'Create your first sync rule', 'wp-sheets-universal-sync' ); ?></h1>
@@ -2025,10 +2067,27 @@ class WPSUS_Admin_UI {
 					<span><?php esc_html_e( 'Form provider', 'wp-sheets-universal-sync' ); ?></span>
 					<select name="<?php echo esc_attr( $base ); ?>[provider]">
 						<option value=""><?php esc_html_e( '— Select provider —', 'wp-sheets-universal-sync' ); ?></option>
-						<?php foreach ( $this->manager->get_provider_choices() as $slug => $label ) : ?>
-							<option value="<?php echo esc_attr( $slug ); ?>"><?php echo esc_html( $label ); ?></option>
+						<?php foreach ( $this->manager->get_rule_provider_choices() as $slug => $label ) : ?>
+							<option value="<?php echo esc_attr( $slug ); ?>" <?php selected( $detected, $slug ); ?>><?php echo esc_html( $label ); ?></option>
 						<?php endforeach; ?>
 					</select>
+					<?php if ( '' !== $detected && isset( $active_forms[ $detected ] ) ) : ?>
+						<small class="description">
+							<?php
+							echo esc_html(
+								sprintf(
+									/* translators: %s: form plugin name. */
+									__( 'Detected from your active plugins: %s. You can change it.', 'wp-sheets-universal-sync' ),
+									$active_forms[ $detected ]
+								)
+							);
+							?>
+						</small>
+					<?php elseif ( count( $active_forms ) > 1 ) : ?>
+						<small class="description"><?php esc_html_e( 'Several form plugins are active. Pick the one this rule is for.', 'wp-sheets-universal-sync' ); ?></small>
+					<?php elseif ( empty( $active_forms ) ) : ?>
+						<small class="description"><?php esc_html_e( 'No supported form plugin is active yet.', 'wp-sheets-universal-sync' ); ?></small>
+					<?php endif; ?>
 				</label>
 				<label>
 					<span><?php esc_html_e( 'Form ID (* = all forms)', 'wp-sheets-universal-sync' ); ?></span>

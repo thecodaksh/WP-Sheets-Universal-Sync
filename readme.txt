@@ -4,7 +4,7 @@ Tags: google sheets, contact form 7, elementor, wpforms, gravity forms, ninja fo
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.3
+Stable tag: 1.4.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -69,6 +69,11 @@ Contact Form 7, Elementor Pro Forms, WPForms, Gravity Forms, and Ninja Forms.
 Yes. Add an OpenAI-compatible endpoint, model name, and API key in Settings > AI Summary. Then tick "Add AI Summary column" in a rule. AI is off by default.
 
 == Changelog ==
+
+= 1.4.0 =
+* Auto-detect the active form plugin and preselect it in new sync rules and in wizard step 4.
+* Rule form lists active plugins first and marks them "(active)".
+* Sync Rules page shows which form plugin was detected when no rules exist yet.
 
 = 1.3.3 =
 * Clearer Apps Script errors. A "could not open the spreadsheet" error now gives the three checks: Spreadsheet ID, sheet sharing, and tab name.
