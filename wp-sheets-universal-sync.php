@@ -3,7 +3,7 @@
  * Plugin Name: WP Sheets Universal Sync
  * Plugin URI:  https://example.com/wp-sheets-universal-sync
  * Description: Syncs form submissions from Contact Form 7, Elementor Pro Forms, WPForms, Gravity Forms and Ninja Forms to Google Sheets in real time.
- * Version:     1.4.2
+ * Version:     1.4.8
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Author:      WP Sheets Universal Sync
@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'WPSUS_VERSION', '1.4.2' );
+define( 'WPSUS_VERSION', '1.4.8' );
 define( 'WPSUS_PLUGIN_FILE', __FILE__ );
 define( 'WPSUS_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'WPSUS_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
@@ -49,3 +49,4 @@ register_deactivation_hook( __FILE__, array( 'WPSUS_Plugin', 'deactivate' ) );
 
 add_action( 'plugins_loaded', array( 'WPSUS_Plugin', 'maybe_upgrade' ), 5 );
 add_action( 'plugins_loaded', array( 'WPSUS_Plugin', 'instance' ) );
+add_action( 'wp_initialize_site', array( 'WPSUS_Plugin', 'activate_new_site' ), 20 );

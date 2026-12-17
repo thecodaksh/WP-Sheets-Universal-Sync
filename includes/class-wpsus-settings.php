@@ -45,7 +45,9 @@ class WPSUS_Settings {
 		}
 
 		add_action( 'wp_ajax_wpsus_send_test', array( $this, 'ajax_send_test' ) );
-		add_action( 'wp_ajax_nopriv_wpsus_send_test', array( $this, 'ajax_send_test' ) );
+		add_action( 'wp_ajax_wpsus_create_sheet', array( $this, 'ajax_create_sheet' ) );
+		add_action( 'wp_ajax_wpsus_columns', array( $this, 'ajax_columns' ) );
+		add_action( 'wp_ajax_wpsus_sheet_data', array( $this, 'ajax_sheet_data' ) );
 	}
 
 	/**
@@ -432,6 +434,7 @@ class WPSUS_Settings {
 				'spreadsheet_id'      => $spreadsheet_id,
 				'sheet_name'          => $sheet_name,
 				'mapping'             => $mapping,
+				'auto_map'            => ! empty( $rule['auto_map'] ) ? 1 : 0,
 				'include_timestamp'   => ! empty( $rule['include_timestamp'] ) ? 1 : 0,
 				'include_page_url'    => ! empty( $rule['include_page_url'] ) ? 1 : 0,
 				'include_form_source' => ! empty( $rule['include_form_source'] ) ? 1 : 0,
@@ -443,21 +446,376 @@ class WPSUS_Settings {
 	}
 
 	/**
+	 * AJAX: create a new spreadsheet, or add a new tab to an existing spreadsheet.
+	 *
+	 * @return void
+	 */
+	public function ajax_create_sheet() {
+		if ( ! check_ajax_referer( 'wpsus_admin_nonce', 'nonce', false ) ) {
+			WPSUS_Sync_Log::add(
+				array(
+					'source'        => 'security',
+					'form_provider' => 'security',
+					'form_title'    => 'Create sheet request',
+					'status'        => 'failed',
+					'message'       => __( 'Blocked create-sheet request: missing or invalid security token (nonce).', 'wp-sheets-universal-sync' ),
+				)
+			);
+			wp_send_json_error( array( 'message' => __( 'Security check failed. Reload the page and try again.', 'wp-sheets-universal-sync' ) ), 403 );
+		}
+
+		if ( ! current_user_can( 'manage_options' ) ) {
+			WPSUS_Sync_Log::add(
+				array(
+					'source'        => 'security',
+					'form_provider' => 'security',
+					'form_title'    => 'Create sheet request',
+					'status'        => 'failed',
+					'message'       => __( 'Blocked create-sheet request: the user does not have permission.', 'wp-sheets-universal-sync' ),
+				)
+			);
+			wp_send_json_error( array( 'message' => __( 'Permission denied.', 'wp-sheets-universal-sync' ) ), 403 );
+		}
+
+		$mode           = isset( $_POST['mode'] ) ? sanitize_key( wp_unslash( $_POST['mode'] ) ) : 'create';
+		$title          = isset( $_POST['title'] ) ? sanitize_text_field( wp_unslash( $_POST['title'] ) ) : '';
+		$sheet_name     = isset( $_POST['sheet_name'] ) ? sanitize_text_field( wp_unslash( $_POST['sheet_name'] ) ) : '';
+		$spreadsheet_id = isset( $_POST['spreadsheet_id'] ) ? trim( sanitize_text_field( wp_unslash( $_POST['spreadsheet_id'] ) ) ) : '';
+
+		$sheets = new WPSUS_Google_Sheets();
+
+		if ( 'add' === $mode ) {
+			$result     = $sheets->add_sheet( $spreadsheet_id, $sheet_name );
+			$log_title  = 'Add Sheet Tab';
+			$log_source = 'google';
+		} else {
+			$result     = $sheets->create_spreadsheet( $title, $sheet_name );
+			$log_title  = 'Create Spreadsheet';
+			$log_source = 'google';
+		}
+
+		if ( is_wp_error( $result ) ) {
+			WPSUS_Sync_Log::add(
+				array(
+					'source'         => $log_source,
+					'form_provider'  => 'google_sheets',
+					'form_title'     => $log_title,
+					'spreadsheet_id' => $spreadsheet_id,
+					'sheet_name'     => $sheet_name,
+					'status'         => 'failed',
+					'message'        => $result->get_error_message(),
+				)
+			);
+			wp_send_json_error( array( 'message' => $result->get_error_message() ) );
+		}
+
+		$already = ! empty( $result['already_exists'] );
+		if ( 'add' === $mode ) {
+			$message = $already
+				/* translators: %s: tab name. */
+				? sprintf( __( 'The tab "%s" already exists in this spreadsheet. Use it in your rule.', 'wp-sheets-universal-sync' ), $result['sheet_name'] )
+				/* translators: %s: tab name. */
+				: sprintf( __( 'Tab "%s" added to the spreadsheet.', 'wp-sheets-universal-sync' ), $result['sheet_name'] );
+		} else {
+			$message = __( 'Spreadsheet created with one tab. The Spreadsheet ID is filled in the Test Connection box below.', 'wp-sheets-universal-sync' );
+		}
+
+		WPSUS_Sync_Log::add(
+			array(
+				'source'         => $log_source,
+				'form_provider'  => 'google_sheets',
+				'form_title'     => $log_title,
+				'spreadsheet_id' => $result['spreadsheet_id'],
+				'sheet_name'     => $result['sheet_name'],
+				'status'         => 'success',
+				'message'        => $message,
+			)
+		);
+
+		wp_send_json_success(
+			array(
+				'message'         => $message,
+				'spreadsheet_id'  => $result['spreadsheet_id'],
+				'spreadsheet_url' => $result['spreadsheet_url'],
+				'sheet_name'      => $result['sheet_name'],
+				'already_exists'  => $already,
+			)
+		);
+	}
+
+	/**
+	 * AJAX: list, add, rename, delete, or move sheet columns (row 1 headers).
+	 *
+	 * @return void
+	 */
+	public function ajax_columns() {
+		if ( ! check_ajax_referer( 'wpsus_admin_nonce', 'nonce', false ) ) {
+			WPSUS_Sync_Log::add(
+				array(
+					'source'        => 'security',
+					'form_provider' => 'security',
+					'form_title'    => 'Column request',
+					'status'        => 'failed',
+					'message'       => __( 'Blocked column request: missing or invalid security token (nonce).', 'wp-sheets-universal-sync' ),
+				)
+			);
+			wp_send_json_error( array( 'message' => __( 'Security check failed. Reload the page and try again.', 'wp-sheets-universal-sync' ) ), 403 );
+		}
+
+		if ( ! current_user_can( 'manage_options' ) ) {
+			WPSUS_Sync_Log::add(
+				array(
+					'source'        => 'security',
+					'form_provider' => 'security',
+					'form_title'    => 'Column request',
+					'status'        => 'failed',
+					'message'       => __( 'Blocked column request: the user does not have permission.', 'wp-sheets-universal-sync' ),
+				)
+			);
+			wp_send_json_error( array( 'message' => __( 'Permission denied.', 'wp-sheets-universal-sync' ) ), 403 );
+		}
+
+		$op             = isset( $_POST['op'] ) ? sanitize_key( wp_unslash( $_POST['op'] ) ) : 'list';
+		$spreadsheet_id = isset( $_POST['spreadsheet_id'] ) ? trim( sanitize_text_field( wp_unslash( $_POST['spreadsheet_id'] ) ) ) : '';
+		$sheet_name     = isset( $_POST['sheet_name'] ) ? trim( sanitize_text_field( wp_unslash( $_POST['sheet_name'] ) ) ) : '';
+		$index          = isset( $_POST['index'] ) ? intval( $_POST['index'] ) : 0;
+		$header         = isset( $_POST['header'] ) ? sanitize_text_field( wp_unslash( $_POST['header'] ) ) : '';
+		$direction      = isset( $_POST['direction'] ) ? sanitize_key( wp_unslash( $_POST['direction'] ) ) : 'down';
+
+		$sheets  = new WPSUS_Google_Sheets();
+		$message = '';
+
+		switch ( $op ) {
+			case 'add':
+				$result  = $sheets->add_column( $spreadsheet_id, $sheet_name, $header );
+				/* translators: %s: column name. */
+				$message = sprintf( __( 'Column "%s" added.', 'wp-sheets-universal-sync' ), trim( $header ) );
+				break;
+			case 'edit':
+				$result  = $sheets->rename_column( $spreadsheet_id, $sheet_name, $index, $header );
+				/* translators: %s: column name. */
+				$message = sprintf( __( 'Column renamed to "%s".', 'wp-sheets-universal-sync' ), trim( $header ) );
+				break;
+			case 'delete':
+				$result  = $sheets->delete_column( $spreadsheet_id, $sheet_name, $index );
+				$message = __( 'Column deleted.', 'wp-sheets-universal-sync' );
+				break;
+			case 'move':
+				$result  = $sheets->move_column( $spreadsheet_id, $sheet_name, $index, $direction );
+				$message = 'up' === $direction ? __( 'Column moved left.', 'wp-sheets-universal-sync' ) : __( 'Column moved right.', 'wp-sheets-universal-sync' );
+				break;
+			case 'list':
+			default:
+				$result  = $sheets->get_columns( $spreadsheet_id, $sheet_name );
+				$message = '';
+				break;
+		}
+
+		if ( is_wp_error( $result ) ) {
+			wp_send_json_error( array( 'message' => $result->get_error_message() ) );
+		}
+
+		wp_send_json_success(
+			array(
+				'message' => $message,
+				'headers' => array_values( array_map( 'strval', (array) $result ) ),
+			)
+		);
+	}
+
+	/**
+	 * AJAX: view, clear, or download the data of a sheet tab.
+	 *
+	 * @return void
+	 */
+	public function ajax_sheet_data() {
+		if ( ! check_ajax_referer( 'wpsus_admin_nonce', 'nonce', false ) ) {
+			WPSUS_Sync_Log::add(
+				array(
+					'source'        => 'security',
+					'form_provider' => 'security',
+					'form_title'    => 'Sheet data request',
+					'status'        => 'failed',
+					'message'       => __( 'Blocked sheet data request: missing or invalid security token (nonce).', 'wp-sheets-universal-sync' ),
+				)
+			);
+			wp_send_json_error( array( 'message' => __( 'Security check failed. Reload the page and try again.', 'wp-sheets-universal-sync' ) ), 403 );
+		}
+
+		if ( ! current_user_can( 'manage_options' ) ) {
+			WPSUS_Sync_Log::add(
+				array(
+					'source'        => 'security',
+					'form_provider' => 'security',
+					'form_title'    => 'Sheet data request',
+					'status'        => 'failed',
+					'message'       => __( 'Blocked sheet data request: the user does not have permission.', 'wp-sheets-universal-sync' ),
+				)
+			);
+			wp_send_json_error( array( 'message' => __( 'Permission denied.', 'wp-sheets-universal-sync' ) ), 403 );
+		}
+
+		$op             = isset( $_POST['op'] ) ? sanitize_key( wp_unslash( $_POST['op'] ) ) : 'view';
+		$spreadsheet_id = isset( $_POST['spreadsheet_id'] ) ? trim( sanitize_text_field( wp_unslash( $_POST['spreadsheet_id'] ) ) ) : '';
+		$sheet_name     = isset( $_POST['sheet_name'] ) ? trim( sanitize_text_field( wp_unslash( $_POST['sheet_name'] ) ) ) : '';
+		$keep_header    = isset( $_POST['keep_header'] ) && '1' === (string) sanitize_key( wp_unslash( $_POST['keep_header'] ) );
+
+		$sheets = new WPSUS_Google_Sheets();
+
+		if ( 'clear' === $op ) {
+			$result = $sheets->clear_sheet( $spreadsheet_id, $sheet_name, $keep_header );
+
+			if ( is_wp_error( $result ) ) {
+				WPSUS_Sync_Log::add(
+					array(
+						'source'         => 'google',
+						'form_provider'  => 'google_sheets',
+						'form_title'     => 'Clear Sheet',
+						'spreadsheet_id' => $spreadsheet_id,
+						'sheet_name'     => $sheet_name,
+						'status'         => 'failed',
+						'message'        => $result->get_error_message(),
+					)
+				);
+				wp_send_json_error( array( 'message' => $result->get_error_message() ) );
+			}
+
+			$message = $keep_header
+				? __( 'Sheet data cleared. The header row (row 1) is kept.', 'wp-sheets-universal-sync' )
+				: __( 'Sheet data cleared. The whole tab is now empty.', 'wp-sheets-universal-sync' );
+
+			WPSUS_Sync_Log::add(
+				array(
+					'source'         => 'google',
+					'form_provider'  => 'google_sheets',
+					'form_title'     => 'Clear Sheet',
+					'spreadsheet_id' => $spreadsheet_id,
+					'sheet_name'     => $sheet_name,
+					'status'         => 'success',
+					'message'        => $message,
+				)
+			);
+
+			wp_send_json_success( array( 'message' => $message ) );
+		}
+
+		$result = $sheets->get_values( $spreadsheet_id, $sheet_name );
+		if ( is_wp_error( $result ) ) {
+			wp_send_json_error( array( 'message' => $result->get_error_message() ) );
+		}
+
+		$rows      = $result['rows'];
+		$truncated = ! empty( $result['truncated'] );
+
+		if ( 'download' === $op ) {
+			$filename = sanitize_file_name( $sheet_name . '.csv' );
+			if ( '' === $filename || '.csv' === $filename ) {
+				$filename = 'sheet.csv';
+			}
+
+			/* translators: %d: number of rows. */
+			$message = sprintf( __( 'Downloaded %d rows as a CSV file.', 'wp-sheets-universal-sync' ), count( $rows ) );
+
+			wp_send_json_success(
+				array(
+					'message'  => $message,
+					'filename' => $filename,
+					'csv'      => $this->rows_to_csv( $rows ),
+				)
+			);
+		}
+
+		if ( $truncated ) {
+			/* translators: %d: maximum number of rows shown. */
+			$message = sprintf( __( 'Showing the first %d rows. This tab has more rows.', 'wp-sheets-universal-sync' ), count( $rows ) );
+		} else {
+			/* translators: %d: number of rows. */
+			$message = sprintf( __( '%d rows loaded.', 'wp-sheets-universal-sync' ), count( $rows ) );
+		}
+
+		wp_send_json_success(
+			array(
+				'message'   => $message,
+				'rows'      => $rows,
+				'truncated' => $truncated,
+			)
+		);
+	}
+
+	/**
+	 * Build CSV text from sheet rows. Short rows are padded to the widest row.
+	 *
+	 * @param array $rows Sheet rows.
+	 * @return string
+	 */
+	private function rows_to_csv( array $rows ) {
+		if ( empty( $rows ) ) {
+			return '';
+		}
+
+		$width = 0;
+		foreach ( $rows as $row ) {
+			$width = max( $width, count( $row ) );
+		}
+
+		$handle = fopen( 'php://temp', 'r+' );
+		if ( false === $handle ) {
+			return '';
+		}
+
+				foreach ( $rows as $row ) {
+			$row = array_values( $row );
+			while ( count( $row ) < $width ) {
+				$row[] = '';
+			}
+			$cells = array();
+			foreach ( $row as $cell ) {
+				$cells[] = $this->escape_csv_cell( (string) $cell );
+			}
+			fputcsv( $handle, $cells, ',', '"', '\\' );
+		}
+
+
+		rewind( $handle );
+		$csv = stream_get_contents( $handle );
+		fclose( $handle );
+
+		return false === $csv ? '' : $csv;
+	}
+
+	/**
+	 * Stop spreadsheet tools from running formulas in downloaded CSV files.
+	 * A cell that starts with =, +, -, @, tab, or carriage return gets a leading apostrophe.
+	 *
+	 * @param string $cell Cell text.
+	 * @return string
+	 */
+	private function escape_csv_cell( $cell ) {
+		if ( '' !== $cell && in_array( $cell[0], array( '=', '+', '-', '@', "\t", "\r" ), true ) ) {
+			return "'" . $cell;
+		}
+		return $cell;
+	}
+
+	/**
 	 * AJAX: send one test row to verify the connection.
 	 *
 	 * @return void
 	 */
 	public function ajax_send_test() {
 		if ( ! check_ajax_referer( 'wpsus_admin_nonce', 'nonce', false ) ) {
-			WPSUS_Sync_Log::add(
-				array(
-					'source'        => 'security',
-					'form_provider' => 'security',
-					'form_title'    => 'Test row request',
-					'status'        => 'failed',
-					'message'       => __( 'Blocked test-row request: missing or invalid security token (nonce).', 'wp-sheets-universal-sync' ),
-				)
-			);
+			// Logged-out requests must not write log rows. A missing or bad nonce can be sent by anyone.
+			if ( is_user_logged_in() ) {
+				WPSUS_Sync_Log::add(
+					array(
+						'source'        => 'security',
+						'form_provider' => 'security',
+						'form_title'    => 'Test row request',
+						'status'        => 'failed',
+						'message'       => __( 'Blocked test-row request: missing or invalid security token (nonce).', 'wp-sheets-universal-sync' ),
+					)
+				);
+			}
 			wp_send_json_error( array( 'message' => __( 'Security check failed. Reload the page and try again.', 'wp-sheets-universal-sync' ) ), 403 );
 		}
 

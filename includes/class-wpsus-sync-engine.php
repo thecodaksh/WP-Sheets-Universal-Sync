@@ -100,18 +100,25 @@ class WPSUS_Sync_Engine {
 				throw new Exception( __( 'Rule is missing Spreadsheet ID or Sheet name.', 'wp-sheets-universal-sync' ) );
 			}
 
-			$values = $this->build_row( $rule, $submission );
-
-			$result = $this->sheets->append_row(
-				$spreadsheet_id,
-				$sheet_name,
-				$values,
-				array(
-					'form_provider' => $provider,
-					'form_title'    => $form_title,
-					'form_id'       => $form_id,
-				)
+			$columns  = $this->build_columns( $rule, $submission );
+			$auto_map = ! isset( $rule['auto_map'] ) || ! empty( $rule['auto_map'] );
+			$extra    = array(
+				'form_provider' => $provider,
+				'form_title'    => $form_title,
+				'form_id'       => $form_id,
 			);
+
+			if ( $auto_map ) {
+				$result = $this->sheets->append_aligned_row(
+					$spreadsheet_id,
+					$sheet_name,
+					$columns['headers'],
+					$columns['values'],
+					$extra
+				);
+			} else {
+				$result = $this->sheets->append_row( $spreadsheet_id, $sheet_name, $columns['values'], $extra );
+			}
 
 			if ( is_wp_error( $result ) ) {
 				throw new Exception( $result->get_error_message() );
@@ -144,27 +151,32 @@ class WPSUS_Sync_Engine {
 	}
 
 	/**
-	 * Build the ordered row values from a rule and submission.
+	 * Build the ordered column headers and row values from a rule and submission.
 	 *
 	 * @param array $rule       Rule settings.
 	 * @param array $submission Normalized submission.
-	 * @return array
+	 * @return array{headers:array,values:array}
 	 */
-	private function build_row( array $rule, array $submission ) {
+	private function build_columns( array $rule, array $submission ) {
 		$fields  = isset( $submission['fields'] ) && is_array( $submission['fields'] ) ? $submission['fields'] : array();
-		$row     = array();
+		$headers = array();
+		$values  = array();
 		$mapping = isset( $rule['mapping'] ) && is_array( $rule['mapping'] ) ? $rule['mapping'] : array();
 
 		// Automatic columns.
 		if ( ! empty( $rule['include_timestamp'] ) ) {
-			$row[] = isset( $submission['submitted_at'] ) ? (string) $submission['submitted_at'] : gmdate( 'c' );
+			$headers[] = 'Submitted At';
+			$values[]  = isset( $submission['submitted_at'] ) ? (string) $submission['submitted_at'] : gmdate( 'c' );
 		}
 		if ( ! empty( $rule['include_page_url'] ) ) {
-			$row[] = isset( $submission['page_url'] ) ? (string) $submission['page_url'] : '';
+			$headers[] = 'Page URL';
+			$values[]  = isset( $submission['page_url'] ) ? (string) $submission['page_url'] : '';
 		}
 		if ( ! empty( $rule['include_form_source'] ) ) {
-			$source = isset( $submission['form_title'] ) && '' !== $submission['form_title'] ? $submission['form_title'] : $submission['form_provider'];
-			$row[]  = trim( (string) $source . ' (' . (string) $submission['form_id'] . ')' );
+			$headers[] = 'Form Source';
+			$provider  = isset( $submission['form_provider'] ) ? (string) $submission['form_provider'] : '';
+			$source    = isset( $submission['form_title'] ) && '' !== $submission['form_title'] ? $submission['form_title'] : $provider;
+			$values[]  = trim( (string) $source . ' (' . ( isset( $submission['form_id'] ) ? (string) $submission['form_id'] : '' ) . ')' );
 		}
 
 		$added = 0;
@@ -176,14 +188,16 @@ class WPSUS_Sync_Engine {
 			if ( '' === $source ) {
 				continue;
 			}
-			$row[] = $this->resolve_value( $source, $fields, $submission );
+			$headers[] = trim( (string) $map['target'] );
+			$values[]  = $this->resolve_value( $source, $fields, $submission );
 			$added++;
 		}
 
 		// No mapping configured: send every field in its own column.
 		if ( 0 === $added ) {
-			foreach ( $fields as $value ) {
-				$row[] = (string) $value;
+			foreach ( $fields as $key => $value ) {
+				$headers[] = trim( (string) $key );
+				$values[]  = (string) $value;
 			}
 		}
 
@@ -196,10 +210,14 @@ class WPSUS_Sync_Engine {
 					$summary = (string) $result;
 				}
 			}
-			$row[] = $summary;
+			$headers[] = 'AI Summary';
+			$values[]  = $summary;
 		}
 
-		return $row;
+		return array(
+			'headers' => $headers,
+			'values'  => $values,
+		);
 	}
 
 	/**

@@ -226,6 +226,15 @@ class WPSUS_Sync_Log {
 				'created_at'     => $created,
 			);
 
+			// Keep repeated security events from flooding the log. Same event at most once per minute.
+			if ( 'security' === $source ) {
+				$throttle_key = 'wpsus_log_t_' . md5( $row['form_provider'] . '|' . $row['form_title'] . '|' . $row['message'] );
+				if ( false !== get_transient( $throttle_key ) ) {
+					return;
+				}
+				set_transient( $throttle_key, 1, 60 );
+			}
+
 			$insert = array_merge( $row, array( 'hash' => '' ) );
 
 			$ok = $wpdb->insert(

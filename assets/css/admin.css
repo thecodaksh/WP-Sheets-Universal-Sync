@@ -1076,6 +1076,43 @@
 	margin-bottom: 8px;
 }
 
+.wpsus-data-table {
+	max-height: 420px;
+	overflow: auto;
+	margin-top: 12px;
+	border: 1px solid var(--wpsus-line);
+	border-radius: 10px;
+}
+
+.wpsus-data-table:empty {
+	display: none;
+}
+
+.wpsus-data-table .wpsus-table {
+	margin: 0;
+}
+
+.wpsus-data-table th {
+	position: sticky;
+	top: 0;
+	background: var(--wpsus-surface);
+	z-index: 1;
+}
+
+.wpsus-col-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	margin-bottom: 8px;
+}
+
+.wpsus-col-row .wpsus-col-name {
+	flex: 1 1 180px;
+	min-width: 0;
+	max-width: 320px;
+}
+
 .wpsus-map-row input {
 	flex: 1 1 140px;
 	min-width: 0;

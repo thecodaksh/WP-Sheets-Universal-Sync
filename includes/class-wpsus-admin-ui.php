@@ -125,6 +125,19 @@ class WPSUS_Admin_UI {
 					'emptyFields'  => __( 'Enter the Spreadsheet ID and Sheet name first.', 'wp-sheets-universal-sync' ),
 					'confirmClear' => __( 'Delete all log entries? This also removes their signatures.', 'wp-sheets-universal-sync' ),
 					'copied'       => __( 'Copied!', 'wp-sheets-universal-sync' ),
+					'creating'     => __( 'Working on your Google Sheet…', 'wp-sheets-universal-sync' ),
+					'createEmpty'  => __( 'Enter a name for the new spreadsheet first.', 'wp-sheets-universal-sync' ),
+					'addEmpty'     => __( 'Enter the Spreadsheet ID and the new tab name first.', 'wp-sheets-universal-sync' ),
+					'openSheet'    => __( 'Open spreadsheet', 'wp-sheets-universal-sync' ),
+					'createError'  => __( 'Could not create the sheet. See Sync Logs for the full error.', 'wp-sheets-universal-sync' ),
+					'loadingCols'  => __( 'Loading columns…', 'wp-sheets-universal-sync' ),
+					'noHeaders'    => __( 'No headers found in row 1 of this tab. Add a column to start.', 'wp-sheets-universal-sync' ),
+					'confirmDeleteColumn' => __( 'Delete this column and all of its data?', 'wp-sheets-universal-sync' ),
+					'columnsError' => __( 'Column action failed. See the error above.', 'wp-sheets-universal-sync' ),
+					'loadingData'  => __( 'Loading sheet data…', 'wp-sheets-universal-sync' ),
+					'noData'       => __( 'This tab has no data yet.', 'wp-sheets-universal-sync' ),
+					'confirmClearSheet' => __( 'Clear the data in this sheet? This cannot be undone.', 'wp-sheets-universal-sync' ),
+					'dataError'    => __( 'Sheet data action failed. See the error above.', 'wp-sheets-universal-sync' ),
 				),
 			)
 		);
@@ -1098,7 +1111,7 @@ class WPSUS_Admin_UI {
 				<div class="wpsus-tip">
 					<?php $this->icon( 'help' ); ?>
 					<span>
-						<?php esc_html_e( 'Use * in Form ID to match every form from the provider, or separate IDs with commas. Leave the mapping empty to send every field in its own column.', 'wp-sheets-universal-sync' ); ?>
+						<?php esc_html_e( 'Use * in Form ID to match every form from the provider, or separate IDs with commas. With Automatic field mapping on, the plugin adds new form fields as headers in row 1 of the sheet and puts each value under its header. This needs the Google Sheets API connection (OAuth or Service Account).', 'wp-sheets-universal-sync' ); ?>
 						<a href="<?php echo esc_url( $this->page_url( WPSUS_Settings::HELP_SLUG ) ); ?>"><?php esc_html_e( 'See field keys in Help', 'wp-sheets-universal-sync' ); ?></a>
 					</span>
 				</div>
@@ -1160,7 +1173,7 @@ class WPSUS_Admin_UI {
 				</form>
 
 				<template id="wpsus-rule-template">
-					<?php $this->render_rule( array( 'enabled' => 1, 'include_timestamp' => 1, 'include_page_url' => 1, 'include_form_source' => 1 ), '__RULE__' ); ?>
+					<?php $this->render_rule( array( 'enabled' => 1, 'auto_map' => 1, 'include_timestamp' => 1, 'include_page_url' => 1, 'include_form_source' => 1 ), '__RULE__' ); ?>
 				</template>
 				<template id="wpsus-map-template">
 					<?php $this->render_map_row( '__RULE__', '__MAP__', '', '' ); ?>
@@ -1235,6 +1248,10 @@ class WPSUS_Admin_UI {
 
 			<div class="wpsus-checkboxes">
 				<label>
+					<input type="checkbox" name="<?php echo esc_attr( $base_name ); ?>[auto_map]" value="1" <?php checked( ! isset( $rule['auto_map'] ) || ! empty( $rule['auto_map'] ) ); ?> />
+					<?php esc_html_e( 'Automatic field mapping (create headers in the sheet and match values by column header)', 'wp-sheets-universal-sync' ); ?>
+				</label>
+				<label>
 					<input type="checkbox" name="<?php echo esc_attr( $base_name ); ?>[include_timestamp]" value="1" <?php checked( ! empty( $rule['include_timestamp'] ) ); ?> />
 					<?php esc_html_e( 'Add Timestamp column', 'wp-sheets-universal-sync' ); ?>
 				</label>
@@ -1254,6 +1271,7 @@ class WPSUS_Admin_UI {
 
 			<div class="wpsus-mapping">
 				<div class="wpsus-mapping__title"><?php esc_html_e( 'Field Mapping (Form Field Key → Google Sheet Column Header)', 'wp-sheets-universal-sync' ); ?></div>
+				<p class="description"><?php esc_html_e( 'The target text is the column header in the sheet. Leave the mapping empty to use every form field key as its own column header.', 'wp-sheets-universal-sync' ); ?></p>
 				<div class="wpsus-mapping-rows" data-next-map="<?php echo esc_attr( (string) $next_map ); ?>">
 					<?php
 					if ( empty( $mapping ) ) {
@@ -1316,6 +1334,13 @@ class WPSUS_Admin_UI {
 			<?php $this->render_topbar( WPSUS_Settings::PAGE_SLUG ); ?>
 			<?php $this->page_head( __( 'Settings', 'wp-sheets-universal-sync' ), __( 'Connect your Google Sheets account and optional AI summary.', 'wp-sheets-universal-sync' ) ); ?>
 
+				<?php if ( is_multisite() ) : ?>
+				<div class="wpsus-tip">
+					<?php $this->icon( 'check' ); ?>
+					<span><?php esc_html_e( 'Multisite: each site keeps its own connection, rules, and Sync Logs. These settings belong to the site you are viewing now. Network activation sets up the defaults on every existing site, and each new site gets them automatically.', 'wp-sheets-universal-sync' ); ?></span>
+				</div>
+			<?php endif; ?>
+
 			<?php settings_errors(); ?>
 
 			<div class="wpsus-card" id="wpsus-connection">
@@ -1337,6 +1362,8 @@ class WPSUS_Admin_UI {
 			</div>
 
 			<?php $this->render_oauth_card(); ?>
+
+			<?php $this->render_create_card( $first_test_id ); ?>
 
 			<div class="wpsus-card" id="wpsus-test">
 				<div class="wpsus-card__head">
@@ -1362,7 +1389,134 @@ class WPSUS_Admin_UI {
 				</p>
 			</div>
 
+			<?php $this->render_columns_card( $first_test_id, $first_test_tab ); ?>
+
+			<?php $this->render_sheet_data_card( $first_test_id, $first_test_tab ); ?>
+
 			<?php $this->render_ai_card(); ?>
+		</div>
+		<?php
+	}
+
+	/**
+	 * Render the "Create Spreadsheet & Sheet" card.
+	 *
+	 * @param string $default_id Spreadsheet ID to prefill for adding a tab.
+	 * @return void
+	 */
+	private function render_create_card( $default_id ) {
+		?>
+		<div class="wpsus-card" id="wpsus-create-sheet">
+			<div class="wpsus-card__head">
+				<div>
+					<h2><?php esc_html_e( 'Create Spreadsheet & Sheet', 'wp-sheets-universal-sync' ); ?></h2>
+					<p><?php esc_html_e( 'Create a new Google Spreadsheet with its first tab, or add a new tab to an existing spreadsheet. Creating a new spreadsheet needs the Google account (OAuth 2.0) connection. The file goes to your Google Drive. Adding a tab works with OAuth and Service Account when the account can edit the sheet. Webhook mode cannot create sheets.', 'wp-sheets-universal-sync' ); ?></p>
+				</div>
+			</div>
+			<div class="wpsus-test-row">
+				<label>
+					<span><?php esc_html_e( 'New spreadsheet name', 'wp-sheets-universal-sync' ); ?></span>
+					<input type="text" id="wpsus-new-spreadsheet-title" value="" placeholder="<?php esc_attr_e( 'Form Leads', 'wp-sheets-universal-sync' ); ?>" />
+				</label>
+				<label>
+					<span><?php esc_html_e( 'First tab name', 'wp-sheets-universal-sync' ); ?></span>
+					<input type="text" id="wpsus-new-spreadsheet-tab" value="Sheet1" placeholder="Sheet1" />
+				</label>
+				<button type="button" class="wpsus-btn wpsus-btn--primary" id="wpsus-create-spreadsheet-button"><?php esc_html_e( 'Create Spreadsheet', 'wp-sheets-universal-sync' ); ?></button>
+			</div>
+			<div class="wpsus-test-row">
+				<label>
+					<span><?php esc_html_e( 'Spreadsheet ID (existing sheet)', 'wp-sheets-universal-sync' ); ?></span>
+					<input type="text" id="wpsus-add-sheet-spreadsheet-id" class="code" value="<?php echo esc_attr( $default_id ); ?>" />
+				</label>
+				<label>
+					<span><?php esc_html_e( 'New tab name', 'wp-sheets-universal-sync' ); ?></span>
+					<input type="text" id="wpsus-add-sheet-tab" value="" placeholder="Sheet2" />
+				</label>
+				<button type="button" class="wpsus-btn wpsus-btn--soft" id="wpsus-add-sheet-button"><?php esc_html_e( 'Add Tab', 'wp-sheets-universal-sync' ); ?></button>
+			</div>
+			<div id="wpsus-create-result" class="wpsus-test-result" role="status" aria-live="polite"></div>
+		</div>
+		<?php
+	}
+
+	/**
+	 * Render the "Sheet Columns" card: add, edit, delete, reorder row 1 headers.
+	 *
+	 * @param string $default_id   Spreadsheet ID to prefill.
+	 * @param string $default_tab  Tab name to prefill.
+	 * @return void
+	 */
+	private function render_columns_card( $default_id, $default_tab ) {
+		?>
+		<div class="wpsus-card" id="wpsus-columns">
+			<div class="wpsus-card__head">
+				<div>
+					<h2><?php esc_html_e( 'Sheet Columns (Add / Edit / Delete / Reorder)', 'wp-sheets-universal-sync' ); ?></h2>
+					<p><?php esc_html_e( 'Load row 1 (the headers) of a tab, then add, rename, delete, or move a column. Works with the Google account (OAuth 2.0) or Service Account connection. Webhook mode cannot read or change columns. Delete removes the whole column and its data.', 'wp-sheets-universal-sync' ); ?></p>
+				</div>
+			</div>
+			<div class="wpsus-test-row">
+				<label>
+					<span><?php esc_html_e( 'Spreadsheet ID', 'wp-sheets-universal-sync' ); ?></span>
+					<input type="text" id="wpsus-col-spreadsheet-id" class="code" value="<?php echo esc_attr( $default_id ); ?>" placeholder="<?php esc_attr_e( 'From your first rule', 'wp-sheets-universal-sync' ); ?>" />
+				</label>
+				<label>
+					<span><?php esc_html_e( 'Sheet / Tab name', 'wp-sheets-universal-sync' ); ?></span>
+					<input type="text" id="wpsus-col-sheet-name" value="<?php echo esc_attr( $default_tab ); ?>" placeholder="Sheet1" />
+				</label>
+				<button type="button" class="wpsus-btn wpsus-btn--primary" id="wpsus-columns-load"><?php esc_html_e( 'Load Columns', 'wp-sheets-universal-sync' ); ?></button>
+			</div>
+			<div id="wpsus-columns-list" class="wpsus-columns-list"></div>
+			<div class="wpsus-test-row">
+				<label>
+					<span><?php esc_html_e( 'New column header', 'wp-sheets-universal-sync' ); ?></span>
+					<input type="text" id="wpsus-column-new" value="" placeholder="<?php esc_attr_e( 'For example: Phone', 'wp-sheets-universal-sync' ); ?>" />
+				</label>
+				<button type="button" class="wpsus-btn wpsus-btn--soft" id="wpsus-column-add"><?php esc_html_e( 'Add Column', 'wp-sheets-universal-sync' ); ?></button>
+			</div>
+			<div id="wpsus-columns-result" class="wpsus-test-result" role="status" aria-live="polite"></div>
+		</div>
+		<?php
+	}
+
+	/**
+	 * Render the "View / Clear / Download Sheet" card.
+	 *
+	 * @param string $default_id  Spreadsheet ID to prefill.
+	 * @param string $default_tab Tab name to prefill.
+	 * @return void
+	 */
+	private function render_sheet_data_card( $default_id, $default_tab ) {
+		?>
+		<div class="wpsus-card" id="wpsus-sheet-data">
+			<div class="wpsus-card__head">
+				<div>
+					<h2><?php esc_html_e( 'View / Clear / Download Sheet', 'wp-sheets-universal-sync' ); ?></h2>
+					<p><?php esc_html_e( 'View the data in a tab, clear the data, or download it as a CSV file. Works with the Google account (OAuth 2.0) or Service Account connection. Webhook mode cannot read or change the sheet. View shows the first 500 rows.', 'wp-sheets-universal-sync' ); ?></p>
+				</div>
+			</div>
+			<div class="wpsus-test-row">
+				<label>
+					<span><?php esc_html_e( 'Spreadsheet ID', 'wp-sheets-universal-sync' ); ?></span>
+					<input type="text" id="wpsus-data-spreadsheet-id" class="code" value="<?php echo esc_attr( $default_id ); ?>" placeholder="<?php esc_attr_e( 'From your first rule', 'wp-sheets-universal-sync' ); ?>" />
+				</label>
+				<label>
+					<span><?php esc_html_e( 'Sheet / Tab name', 'wp-sheets-universal-sync' ); ?></span>
+					<input type="text" id="wpsus-data-sheet-name" value="<?php echo esc_attr( $default_tab ); ?>" placeholder="Sheet1" />
+				</label>
+				<button type="button" class="wpsus-btn wpsus-btn--primary" id="wpsus-data-view"><?php esc_html_e( 'View Sheet', 'wp-sheets-universal-sync' ); ?></button>
+				<button type="button" class="wpsus-btn wpsus-btn--soft" id="wpsus-data-download"><?php esc_html_e( 'Download CSV', 'wp-sheets-universal-sync' ); ?></button>
+				<button type="button" class="wpsus-btn wpsus-btn--danger" id="wpsus-data-clear"><?php esc_html_e( 'Clear Data', 'wp-sheets-universal-sync' ); ?></button>
+			</div>
+			<p class="description">
+				<label>
+					<input type="checkbox" id="wpsus-data-keep-header" value="1" checked="checked" />
+					<?php esc_html_e( 'Keep the header row (row 1) when clearing', 'wp-sheets-universal-sync' ); ?>
+				</label>
+			</p>
+			<div id="wpsus-data-table" class="wpsus-data-table"></div>
+			<div id="wpsus-data-result" class="wpsus-test-result" role="status" aria-live="polite"></div>
 		</div>
 		<?php
 	}
@@ -2155,11 +2309,12 @@ class WPSUS_Admin_UI {
 			</div>
 
 			<div class="wpsus-checkboxes">
+				<label><input type="checkbox" name="<?php echo esc_attr( $base ); ?>[auto_map]" value="1" checked /> <?php esc_html_e( 'Automatic field mapping (create headers in the sheet)', 'wp-sheets-universal-sync' ); ?></label>
 				<label><input type="checkbox" name="<?php echo esc_attr( $base ); ?>[include_timestamp]" value="1" checked /> <?php esc_html_e( 'Add Timestamp column', 'wp-sheets-universal-sync' ); ?></label>
 				<label><input type="checkbox" name="<?php echo esc_attr( $base ); ?>[include_page_url]" value="1" checked /> <?php esc_html_e( 'Add Page URL column', 'wp-sheets-universal-sync' ); ?></label>
 				<label><input type="checkbox" name="<?php echo esc_attr( $base ); ?>[include_form_source]" value="1" checked /> <?php esc_html_e( 'Add Form Source column', 'wp-sheets-universal-sync' ); ?></label>
 			</div>
-			<p class="description"><?php esc_html_e( 'You can add field mapping later on the Sync Rules page. Without mapping, every form field goes in its own column.', 'wp-sheets-universal-sync' ); ?></p>
+			<p class="description"><?php esc_html_e( 'You can add field mapping later on the Sync Rules page. Automatic field mapping adds form fields as headers in row 1 of the sheet. It needs the Google Sheets API connection (OAuth or Service Account).', 'wp-sheets-universal-sync' ); ?></p>
 
 			<div class="wpsus-wizard__actions">
 				<a class="wpsus-btn wpsus-btn--ghost" href="<?php echo esc_url( $this->page_url( WPSUS_Settings::WIZARD_SLUG, array( 'step' => 3 ) ) ); ?>">&larr; <?php esc_html_e( 'Back', 'wp-sheets-universal-sync' ); ?></a>

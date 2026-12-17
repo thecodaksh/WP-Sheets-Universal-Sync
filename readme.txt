@@ -4,7 +4,7 @@ Tags: google sheets, contact form 7, elementor, wpforms, gravity forms, ninja fo
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.4.2
+Stable tag: 1.4.8
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -18,13 +18,13 @@ Unlike freemium connectors that lock basic features behind expensive upgrades, W
 
 **Key Features:**
 
-* Automatic Field Mapping: The plugin creates sheet columns for form fields, with easy mapping and full manual mapping control.
-* Create Spreadsheet & Sheet: Create and customize an unlimited number of new spreadsheets and tabs in a few clicks.
-* Add / Edit / Delete / Reorder Columns: Full control over column settings directly from the admin area.
-* View / Clear / Download: View, clear, and download your Google Spreadsheet with one click from the plugin settings page.
+* Automatic Field Mapping: In Google Sheets API mode (OAuth or Service Account), the plugin adds form fields as column headers in row 1 of the sheet and puts each value under its header. Manual field mapping is also available.
+* Create Spreadsheet & Sheet: Create a new Google Spreadsheet with its first tab, or add a new tab to an existing spreadsheet. The new spreadsheet goes to your Google Drive and needs the Google account (OAuth 2.0) connection. Adding a tab works with OAuth and Service Account. Webhook mode cannot create sheets.
+* Add / Edit / Delete / Reorder Columns: A "Sheet Columns" card on the Settings page loads row 1 (the headers) of a tab and lets you add, rename, delete, or move columns left and right. Works with the Google account (OAuth 2.0) or Service Account connection. Webhook mode cannot read or change columns.
+* View / Clear / Download: A "View / Clear / Download Sheet" card on the Settings page shows the first 500 rows of a tab, clears the data (optionally keeps row 1 headers), and downloads the data as a CSV file. Works with the Google account (OAuth 2.0) or Service Account connection. Webhook mode cannot read, clear, or download the sheet.
 * Submission Date & Time: Automatically adds a column with form submission timestamps.
-* Multisite Ready: Fully compatible with WordPress multisite networks.
-* Direct Sheet Access from Dashboard: View, clear, or download your connected Google Sheets from the WordPress admin area.
+* Multisite Ready: Each site in a WordPress multisite network keeps its own connection, rules, and Sync Logs. Network activation sets up every existing site. New sites get the setup automatically. Uninstall removes plugin data from all sites.
+* Direct Sheet Access from Dashboard: View, clear, or download your connected Google Sheets from the Settings page in the WordPress admin area, without opening Google Sheets.
 * Secure Google OAuth Authentication: Connect safely with Google's official OAuth authentication.
 * No-Code Setup: No APIs, scripts, or technical skills needed. Set up the integration in a few clicks.
 * AI Platform Connector: Connect directly to Claude, ChatGPT, Gemini AI, and other AI platforms.
@@ -39,7 +39,7 @@ Unlike freemium connectors that lock basic features behind expensive upgrades, W
 
 * Summary: connection status, stat cards, recent logs, and quick actions.
 * Sync Rules: add and map sync rules.
-* Settings: connection mode, test row panel, and optional AI settings.
+* Settings: connection mode, test row panel, sheet tools (create, columns, view / clear / download), and optional AI settings.
 * Help: setup guides, test option help, field keys, and logs info.
 * Logs: signed logs with source filters and signature check.
 
@@ -69,6 +69,40 @@ Contact Form 7, Elementor Pro Forms, WPForms, Gravity Forms, and Ninja Forms.
 Yes. Add an OpenAI-compatible endpoint, model name, and API key in Settings > AI Summary. Then tick "Add AI Summary column" in a rule. AI is off by default.
 
 == Changelog ==
+
+= 1.4.8 =
+* Security: logged-out test-row requests no longer run the test-row handler and no longer write security log rows.
+* Security: repeated security log events and failed-login log rows are throttled. Each event writes at most one row per minute, so bots cannot flood the log.
+* Security: downloaded CSV files now add a leading apostrophe to cells that start with =, +, -, @, tab, or carriage return. Spreadsheet apps will not run these cells as formulas.
+
+= 1.4.7 =
+* New "View / Clear / Download Sheet" card on the Settings page. View the first 500 rows of a tab, clear the data, and download it as a CSV file.
+* Clear keeps the header row (row 1) by default. Untick the option to clear the whole tab.
+* Works with the Google account (OAuth 2.0) or Service Account connection. Webhook mode cannot read, clear, or download the sheet.
+* Clear actions go to Sync Logs under "Google".
+
+= 1.4.6 =
+* Multisite support. Network activation now runs the setup (log table, signing key, default options) on every existing site.
+* A new site in the network gets the same setup when it is created.
+* Uninstall now removes plugin data from all sites in a multisite network.
+* Settings page shows a Multisite note: each site has its own connection, rules, and logs.
+
+= 1.4.5 =
+* New "Sheet Columns" card on the Settings page. Load row 1 of a tab, then add, rename, delete, or move columns left and right.
+* Column tools use the Google Sheets API connection (OAuth or Service Account). Webhook mode cannot read or change columns.
+
+= 1.4.4 =
+* New "Create Spreadsheet & Sheet" card on the Settings page. Create a new Google Spreadsheet with its first tab, or add a new tab to an existing spreadsheet.
+* Creating a new spreadsheet needs the Google account (OAuth 2.0) connection and saves the file in your Google Drive.
+* Adding a tab works with OAuth and Service Account when the account can edit the sheet.
+* Success and failure entries go to Sync Logs under "Google".
+* Webhook mode cannot create sheets.
+
+= 1.4.3 =
+* Automatic field mapping: the plugin now reads row 1 of the sheet, adds new form fields and mapped column headers, and puts each value under the column with the same header. This works with the Google Sheets API connection (OAuth or Service Account).
+* Rules have a new "Automatic field mapping" checkbox. It is on by default.
+* Webhook mode still appends values only. Apps Script cannot read row 1.
+* README and readme.txt now describe the real mapping features.
 
 = 1.4.2 =
 * Form picker now lets you pick more than one form. The picked IDs are saved as a comma-separated list.

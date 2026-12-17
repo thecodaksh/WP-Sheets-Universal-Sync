@@ -84,13 +84,58 @@ final class WPSUS_Plugin {
 	/**
 	 * Activation: create the log table and default options.
 	 *
+	 * On a multisite network activation, run the setup once for every existing site.
+	 *
+	 * @param bool $network_wide True when the plugin is activated for the whole network.
 	 * @return void
 	 */
-	public static function activate() {
+	public static function activate( $network_wide = false ) {
+		if ( is_multisite() && $network_wide ) {
+			$site_ids = get_sites(
+				array(
+					'fields' => 'ids',
+					'number' => 0,
+				)
+			);
+			if ( is_array( $site_ids ) && ! empty( $site_ids ) ) {
+				foreach ( $site_ids as $site_id ) {
+					switch_to_blog( (int) $site_id );
+					self::activate_site();
+					restore_current_blog();
+				}
+				return;
+			}
+		}
+
+		self::activate_site();
+	}
+
+	/**
+	 * Activation setup for the current site: signing key, log table, default options.
+	 *
+	 * @return void
+	 */
+	private static function activate_site() {
 		WPSUS_Sync_Log::ensure_key();
 		WPSUS_Sync_Log::create_table();
 		WPSUS_Settings::set_defaults();
 		update_option( WPSUS_Settings::WIZARD_OPTION, array( 'completed' => 0, 'step' => 1 ), false );
+	}
+
+	/**
+	 * Multisite: set up a new site when it is created after network activation.
+	 *
+	 * @param WP_Site $site New site object.
+	 * @return void
+	 */
+	public static function activate_new_site( $site ) {
+		if ( ! is_multisite() || ! is_object( $site ) || empty( $site->id ) ) {
+			return;
+		}
+
+		switch_to_blog( (int) $site->id );
+		self::activate_site();
+		restore_current_blog();
 	}
 
 	/**

@@ -104,7 +104,15 @@ class WPSUS_System_Log {
 	 * @return void
 	 */
 	public static function on_login_failed( $username ) {
-		$ip   = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( (string) $_SERVER['REMOTE_ADDR'] ) ) : '';
+		$ip = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( (string) $_SERVER['REMOTE_ADDR'] ) ) : '';
+
+		// One failed-login log row per IP per minute. Stops log flooding from bots.
+		$throttle_key = 'wpsus_login_fail_t_' . md5( $ip );
+		if ( false !== get_transient( $throttle_key ) ) {
+			return;
+		}
+		set_transient( $throttle_key, 1, 60 );
+
 		$user = sanitize_text_field( (string) $username );
 		$text = sprintf(
 			/* translators: 1: username, 2: IP address or empty. */

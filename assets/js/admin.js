@@ -292,8 +292,472 @@
 		if (target && target.id === 'wpsus-test-button') {
 			event.preventDefault();
 			sendTestRow(target);
+			return;
+		}
+
+		// Create a new spreadsheet.
+		if (target && target.id === 'wpsus-create-spreadsheet-button') {
+			event.preventDefault();
+			createSheet(target, 'create');
+			return;
+		}
+
+		// Add a tab to an existing spreadsheet.
+		if (target && target.id === 'wpsus-add-sheet-button') {
+			event.preventDefault();
+			createSheet(target, 'add');
+			return;
+		}
+
+		// Sheet columns: load, add, edit, delete, move.
+		if (target && target.id === 'wpsus-columns-load') {
+			event.preventDefault();
+			columnsRequest(target, 'list', {});
+			return;
+		}
+
+		if (target && target.id === 'wpsus-column-add') {
+			event.preventDefault();
+			var newInput = document.getElementById('wpsus-column-new');
+			var newName = newInput ? newInput.value.trim() : '';
+			if (!newName) {
+				columnsMessage((window.wpsusAdmin.i18n && window.wpsusAdmin.i18n.missingColName) || 'Enter a name for the new column.', true);
+				return;
+			}
+			columnsRequest(target, 'add', { header: newName });
+			return;
+		}
+
+		if (target && target.classList.contains('wpsus-col-save')) {
+			event.preventDefault();
+			var saveRow = target.closest('.wpsus-col-row');
+			var saveInput = saveRow ? saveRow.querySelector('.wpsus-col-name') : null;
+			var saveName = saveInput ? saveInput.value.trim() : '';
+			if (!saveName) {
+				columnsMessage((window.wpsusAdmin.i18n && window.wpsusAdmin.i18n.missingColName) || 'Enter a name for the column.', true);
+				return;
+			}
+			columnsRequest(target, 'edit', { index: saveRow.getAttribute('data-index'), header: saveName });
+			return;
+		}
+
+		if (target && target.classList.contains('wpsus-col-delete')) {
+			event.preventDefault();
+			var delRow = target.closest('.wpsus-col-row');
+			var confirmText = (window.wpsusAdmin.i18n && window.wpsusAdmin.i18n.confirmDeleteColumn) || 'Delete this column and all of its data?';
+			if (delRow && window.confirm(confirmText)) {
+				columnsRequest(target, 'delete', { index: delRow.getAttribute('data-index') });
+			}
+			return;
+		}
+
+		if (target && target.classList.contains('wpsus-col-move')) {
+			event.preventDefault();
+			var moveRow = target.closest('.wpsus-col-row');
+			if (moveRow) {
+				columnsRequest(target, 'move', { index: moveRow.getAttribute('data-index'), direction: target.getAttribute('data-direction') });
+			}
+			return;
+		}
+
+		// Sheet data: view, download, clear.
+		if (target && target.id === 'wpsus-data-view') {
+			event.preventDefault();
+			sheetDataRequest(target, 'view');
+			return;
+		}
+
+		if (target && target.id === 'wpsus-data-download') {
+			event.preventDefault();
+			sheetDataRequest(target, 'download');
+			return;
+		}
+
+		if (target && target.id === 'wpsus-data-clear') {
+			event.preventDefault();
+			var clearText = (window.wpsusAdmin && window.wpsusAdmin.i18n && window.wpsusAdmin.i18n.confirmClearSheet) || 'Clear the data in this sheet? This cannot be undone.';
+			if (window.confirm(clearText)) {
+				sheetDataRequest(target, 'clear');
+			}
 		}
 	});
+
+	function columnsMessage(text, isError) {
+		var box = document.getElementById('wpsus-columns-result');
+		if (!box) {
+			return;
+		}
+		box.textContent = text || '';
+		box.className = 'wpsus-test-result' + (text ? (isError ? ' is-error' : ' is-success') : '');
+	}
+
+	function renderColumns(headers) {
+		var list = document.getElementById('wpsus-columns-list');
+		if (!list) {
+			return;
+		}
+		var i18n = (window.wpsusAdmin && window.wpsusAdmin.i18n) || {};
+		list.innerHTML = '';
+
+		if (!headers || !headers.length) {
+			var empty = document.createElement('p');
+			empty.className = 'description';
+			empty.textContent = i18n.noHeaders || 'No headers found in row 1 of this tab. Add a column to start.';
+			list.appendChild(empty);
+			return;
+		}
+
+		headers.forEach(function (name, index) {
+			var row = document.createElement('div');
+			row.className = 'wpsus-col-row';
+			row.setAttribute('data-index', String(index));
+
+			var input = document.createElement('input');
+			input.type = 'text';
+			input.className = 'wpsus-col-name';
+			input.value = name;
+			input.setAttribute('aria-label', 'Column header');
+			row.appendChild(input);
+
+			function addButton(label, cls, extra) {
+				var btn = document.createElement('button');
+				btn.type = 'button';
+				btn.className = 'wpsus-btn wpsus-btn--soft wpsus-btn--sm ' + cls;
+				btn.textContent = label;
+				if (extra) {
+					Object.keys(extra).forEach(function (key) {
+						if (key === 'disabled') {
+							btn.disabled = extra[key];
+						} else {
+							btn.setAttribute(key, extra[key]);
+						}
+					});
+				}
+				row.appendChild(btn);
+			}
+
+			addButton(i18n.saveColumn || 'Save', 'wpsus-col-save');
+			addButton(i18n.moveLeft || '← Left', 'wpsus-col-move', { 'data-direction': 'up', disabled: index === 0 });
+			addButton(i18n.moveRight || 'Right →', 'wpsus-col-move', { 'data-direction': 'down', disabled: index === headers.length - 1 });
+			addButton(i18n.deleteColumn || 'Delete', 'wpsus-col-delete');
+
+			list.appendChild(row);
+		});
+	}
+
+	function columnsRequest(button, op, data) {
+		if (!window.wpsusAdmin) {
+			return;
+		}
+		var i18n = window.wpsusAdmin.i18n || {};
+		var idInput = document.getElementById('wpsus-col-spreadsheet-id');
+		var tabInput = document.getElementById('wpsus-col-sheet-name');
+		var spreadsheetId = idInput ? idInput.value.trim() : '';
+		var sheetName = tabInput ? tabInput.value.trim() : '';
+
+		if (!spreadsheetId || !sheetName) {
+			columnsMessage(i18n.emptyFields || 'Enter the Spreadsheet ID and Sheet name first.', true);
+			return;
+		}
+
+		if (button) {
+			button.disabled = true;
+			button.classList.add('wpsus-loading');
+		}
+		if (op === 'list') {
+			columnsMessage(i18n.loadingCols || 'Loading columns…', false);
+		}
+
+		var body = new FormData();
+		body.append('action', 'wpsus_columns');
+		body.append('nonce', window.wpsusAdmin.nonce);
+		body.append('op', op);
+		body.append('spreadsheet_id', spreadsheetId);
+		body.append('sheet_name', sheetName);
+		Object.keys(data || {}).forEach(function (key) {
+			body.append(key, data[key]);
+		});
+
+		fetch(window.wpsusAdmin.ajaxUrl, {
+			method: 'POST',
+			credentials: 'same-origin',
+			body: body
+		})
+			.then(function (response) {
+				return response.json();
+			})
+			.then(function (json) {
+				if (button) {
+					button.disabled = false;
+					button.classList.remove('wpsus-loading');
+				}
+				if (json && json.success) {
+					var payload = json.data || {};
+					renderColumns(payload.headers || []);
+					if (payload.message) {
+						columnsMessage(payload.message, false);
+					} else {
+						columnsMessage('', false);
+					}
+					if (op === 'add') {
+						var newInput = document.getElementById('wpsus-column-new');
+						if (newInput) {
+							newInput.value = '';
+						}
+					}
+				} else {
+					columnsMessage((json && json.data && json.data.message) ? json.data.message : (i18n.columnsError || 'Column action failed.'), true);
+				}
+			})
+			.catch(function () {
+				if (button) {
+					button.disabled = false;
+					button.classList.remove('wpsus-loading');
+				}
+				columnsMessage(i18n.columnsError || 'Column action failed.', true);
+			});
+	}
+
+	function dataMessage(text, isError) {
+		var box = document.getElementById('wpsus-data-result');
+		if (!box) {
+			return;
+		}
+		box.textContent = text || '';
+		box.className = 'wpsus-test-result' + (text ? (isError ? ' is-error' : ' is-success') : '');
+	}
+
+	function renderDataTable(rows) {
+		var wrap = document.getElementById('wpsus-data-table');
+		if (!wrap) {
+			return;
+		}
+		var i18n = (window.wpsusAdmin && window.wpsusAdmin.i18n) || {};
+		wrap.innerHTML = '';
+
+		if (!rows || !rows.length) {
+			var empty = document.createElement('p');
+			empty.className = 'description';
+			empty.textContent = i18n.noData || 'This tab has no data yet.';
+			wrap.appendChild(empty);
+			return;
+		}
+
+		var width = 0;
+		rows.forEach(function (row) {
+			width = Math.max(width, row.length);
+		});
+
+		var table = document.createElement('table');
+		table.className = 'wpsus-table wpsus-table--compact';
+		var thead = document.createElement('thead');
+		var tbody = document.createElement('tbody');
+
+		rows.forEach(function (row, rowIndex) {
+			var tr = document.createElement('tr');
+			for (var c = 0; c < width; c++) {
+				var cell = document.createElement(rowIndex === 0 ? 'th' : 'td');
+				cell.textContent = row[c] !== undefined && row[c] !== null ? String(row[c]) : '';
+				tr.appendChild(cell);
+			}
+			if (rowIndex === 0) {
+				thead.appendChild(tr);
+			} else {
+				tbody.appendChild(tr);
+			}
+		});
+
+		table.appendChild(thead);
+		table.appendChild(tbody);
+		wrap.appendChild(table);
+	}
+
+	function downloadCsv(csv, filename) {
+		var blob = new Blob([csv || ''], { type: 'text/csv;charset=utf-8' });
+		var url = window.URL.createObjectURL(blob);
+		var link = document.createElement('a');
+		link.href = url;
+		link.setAttribute('download', filename || 'sheet.csv');
+		document.body.appendChild(link);
+		link.click();
+		document.body.removeChild(link);
+		window.setTimeout(function () {
+			window.URL.revokeObjectURL(url);
+		}, 1000);
+	}
+
+	function sheetDataRequest(button, op) {
+		if (!window.wpsusAdmin) {
+			return;
+		}
+		var i18n = window.wpsusAdmin.i18n || {};
+		var idInput = document.getElementById('wpsus-data-spreadsheet-id');
+		var tabInput = document.getElementById('wpsus-data-sheet-name');
+		var keepInput = document.getElementById('wpsus-data-keep-header');
+		var spreadsheetId = idInput ? idInput.value.trim() : '';
+		var sheetName = tabInput ? tabInput.value.trim() : '';
+
+		if (!spreadsheetId || !sheetName) {
+			dataMessage(i18n.emptyFields || 'Enter the Spreadsheet ID and Sheet name first.', true);
+			return;
+		}
+
+		if (button) {
+			button.disabled = true;
+			button.classList.add('wpsus-loading');
+		}
+		if (op !== 'clear') {
+			dataMessage(i18n.loadingData || 'Loading sheet data…', false);
+		}
+
+		var body = new FormData();
+		body.append('action', 'wpsus_sheet_data');
+		body.append('nonce', window.wpsusAdmin.nonce);
+		body.append('op', op);
+		body.append('spreadsheet_id', spreadsheetId);
+		body.append('sheet_name', sheetName);
+		body.append('keep_header', keepInput && keepInput.checked ? '1' : '0');
+
+		fetch(window.wpsusAdmin.ajaxUrl, {
+			method: 'POST',
+			credentials: 'same-origin',
+			body: body
+		})
+			.then(function (response) {
+				return response.json();
+			})
+			.then(function (json) {
+				if (button) {
+					button.disabled = false;
+					button.classList.remove('wpsus-loading');
+				}
+				if (json && json.success) {
+					var payload = json.data || {};
+					if (op === 'download') {
+						downloadCsv(payload.csv || '', payload.filename || 'sheet.csv');
+					} else if (op === 'clear') {
+						renderDataTable([]);
+					} else {
+						renderDataTable(payload.rows || []);
+					}
+					dataMessage(payload.message || '', false);
+				} else {
+					dataMessage((json && json.data && json.data.message) ? json.data.message : (i18n.dataError || 'Sheet data action failed. See the error above.'), true);
+				}
+			})
+			.catch(function () {
+				if (button) {
+					button.disabled = false;
+					button.classList.remove('wpsus-loading');
+				}
+				dataMessage(i18n.dataError || 'Sheet data action failed. See the error above.', true);
+			});
+	}
+
+	function createSheet(button, mode) {
+		if (!window.wpsusAdmin) {
+			return;
+		}
+
+		var i18n = window.wpsusAdmin.i18n || {};
+		var resultBox = document.getElementById('wpsus-create-result');
+		var isCreate = mode === 'create';
+		var titleInput = document.getElementById('wpsus-new-spreadsheet-title');
+		var tabInput = document.getElementById(isCreate ? 'wpsus-new-spreadsheet-tab' : 'wpsus-add-sheet-tab');
+		var idInput = isCreate ? null : document.getElementById('wpsus-add-sheet-spreadsheet-id');
+
+		var title = titleInput ? titleInput.value.trim() : '';
+		var tab = tabInput ? tabInput.value.trim() : '';
+		var sheetId = idInput ? idInput.value.trim() : '';
+
+		if (resultBox) {
+			resultBox.textContent = '';
+			resultBox.className = 'wpsus-test-result';
+		}
+
+		if (isCreate && !title) {
+			if (resultBox) {
+				resultBox.textContent = i18n.createEmpty || 'Enter a name for the new spreadsheet first.';
+				resultBox.classList.add('is-error');
+			}
+			return;
+		}
+		if (!isCreate && (!sheetId || !tab)) {
+			if (resultBox) {
+				resultBox.textContent = i18n.addEmpty || 'Enter the Spreadsheet ID and the new tab name first.';
+				resultBox.classList.add('is-error');
+			}
+			return;
+		}
+		if (isCreate && !tab) {
+			tab = 'Sheet1';
+		}
+
+		button.disabled = true;
+		button.classList.add('wpsus-loading');
+		if (resultBox) {
+			resultBox.textContent = i18n.creating || 'Working on your Google Sheet…';
+		}
+
+		var body = new FormData();
+		body.append('action', 'wpsus_create_sheet');
+		body.append('nonce', window.wpsusAdmin.nonce);
+		body.append('mode', mode);
+		body.append('title', title);
+		body.append('sheet_name', tab);
+		body.append('spreadsheet_id', sheetId);
+
+		fetch(window.wpsusAdmin.ajaxUrl, {
+			method: 'POST',
+			credentials: 'same-origin',
+			body: body
+		})
+			.then(function (response) {
+				return response.json();
+			})
+			.then(function (json) {
+				button.disabled = false;
+				button.classList.remove('wpsus-loading');
+				if (!resultBox) {
+					return;
+				}
+				if (json && json.success) {
+					var data = json.data || {};
+					resultBox.textContent = data.message || '';
+					resultBox.classList.add('is-success');
+					if (data.spreadsheet_url) {
+						var link = document.createElement('a');
+						link.href = data.spreadsheet_url;
+						link.target = '_blank';
+						link.rel = 'noopener noreferrer';
+						link.textContent = ' ' + (i18n.openSheet || 'Open spreadsheet');
+						resultBox.appendChild(link);
+					}
+					if (data.spreadsheet_id) {
+						var testId = document.getElementById('wpsus-test-spreadsheet-id');
+						var testTab = document.getElementById('wpsus-test-sheet-name');
+						if (testId) {
+							testId.value = data.spreadsheet_id;
+						}
+						if (testTab && data.sheet_name) {
+							testTab.value = data.sheet_name;
+						}
+					}
+				} else {
+					var message = (json && json.data && json.data.message) ? json.data.message : (i18n.createError || 'Could not create the sheet. See Sync Logs for the full error.');
+					resultBox.textContent = message;
+					resultBox.classList.add('is-error');
+				}
+			})
+			.catch(function () {
+				button.disabled = false;
+				button.classList.remove('wpsus-loading');
+				if (resultBox) {
+					resultBox.textContent = i18n.createError || 'Could not create the sheet. See Sync Logs for the full error.';
+					resultBox.classList.add('is-error');
+				}
+			});
+	}
 
 	function syncConnectionPanels(root) {
 		if (!root) {

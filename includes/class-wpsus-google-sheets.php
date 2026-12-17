@@ -19,6 +19,7 @@ class WPSUS_Google_Sheets {
 	const SHEETS_SCOPE      = 'https://www.googleapis.com/auth/spreadsheets';
 	const TOKEN_TRANSIENT   = 'wpsus_sa_token_';
 	const DEFAULT_TOKEN_URI = 'https://oauth2.googleapis.com/token';
+	const PREVIEW_ROWS      = 500;
 
 	/**
 	 * Check whether a URL is a valid Google Apps Script web app URL.
@@ -57,6 +58,939 @@ class WPSUS_Google_Sheets {
 		}
 
 		return $this->append_row_webhook( $spreadsheet_id, $sheet_name, $values, $extra );
+	}
+
+	/**
+	 * Append one row and keep row 1 headers in sync with the form field headers.
+	 *
+	 * API modes (OAuth or Service Account): read row 1, add missing headers at the end,
+	 * and place each value under the column with the same header.
+	 * Webhook mode: append the values only. Apps Script cannot read row 1.
+	 *
+	 * @param string $spreadsheet_id Spreadsheet ID.
+	 * @param string $sheet_name     Sheet tab name.
+	 * @param array  $headers        Column headers, in order.
+	 * @param array  $values         Values that match the headers.
+	 * @param array  $extra          Optional metadata for webhook mode.
+	 * @return true|WP_Error
+	 */
+	public function append_aligned_row( $spreadsheet_id, $sheet_name, array $headers, array $values, array $extra = array() ) {
+		$settings = WPSUS_Settings::get_settings();
+		$mode     = isset( $settings['connection_mode'] ) ? $settings['connection_mode'] : 'webhook';
+
+		if ( 'service_account' !== $mode && 'oauth' !== $mode ) {
+			return $this->append_row_webhook( $spreadsheet_id, $sheet_name, $values, $extra );
+		}
+
+		$spreadsheet_id = trim( (string) $spreadsheet_id );
+		$sheet_name     = trim( (string) $sheet_name );
+
+		if ( '' === $spreadsheet_id || '' === $sheet_name ) {
+			return new WP_Error( 'wpsus_missing_target', __( 'Spreadsheet ID and Sheet name are required.', 'wp-sheets-universal-sync' ) );
+		}
+
+		if ( ! preg_match( '/^[A-Za-z0-9_-]{10,200}$/', $spreadsheet_id ) ) {
+			return new WP_Error( 'wpsus_bad_spreadsheet_id', __( 'Spreadsheet ID format is not valid.', 'wp-sheets-universal-sync' ) );
+		}
+
+		$headers = array_values( array_map( 'strval', $headers ) );
+		$values  = array_values( $values );
+
+		$token = $this->get_access_token();
+		if ( is_wp_error( $token ) ) {
+			return $token;
+		}
+
+		$result = $this->aligned_append_step( $token, $spreadsheet_id, $sheet_name, $headers, $values );
+
+		// On expired token, force a token refresh and retry once.
+		if ( is_wp_error( $result ) && 'wpsus_api_unauthorized' === $result->get_error_code() ) {
+			$token = $this->get_access_token( true );
+			if ( is_wp_error( $token ) ) {
+				return $token;
+			}
+			$result = $this->aligned_append_step( $token, $spreadsheet_id, $sheet_name, $headers, $values );
+		}
+
+		return $result;
+	}
+
+	/**
+	 * Read row 1, write missing headers, then append the aligned row.
+	 *
+	 * @param string $token          OAuth access token.
+	 * @param string $spreadsheet_id Spreadsheet ID.
+	 * @param string $sheet_name     Sheet tab name.
+	 * @param array  $headers        Column headers.
+	 * @param array  $values         Values that match the headers.
+	 * @return true|WP_Error
+	 */
+	private function aligned_append_step( $token, $spreadsheet_id, $sheet_name, array $headers, array $values ) {
+		$row_map = array();
+		foreach ( $headers as $i => $header ) {
+			$key = $this->normalize_header( $header );
+			if ( '' === $key || array_key_exists( $key, $row_map ) ) {
+				continue;
+			}
+			$row_map[ $key ] = isset( $values[ $i ] ) && is_scalar( $values[ $i ] ) ? (string) $values[ $i ] : '';
+		}
+
+		$existing = $this->get_header_row( $token, $spreadsheet_id, $sheet_name );
+		if ( is_wp_error( $existing ) ) {
+			return $existing;
+		}
+
+		$final_headers = $existing;
+		$known_keys    = array();
+		foreach ( $final_headers as $header ) {
+			$known_keys[ $this->normalize_header( $header ) ] = true;
+		}
+
+		$headers_changed = false;
+		foreach ( $headers as $header ) {
+			$header = trim( (string) $header );
+			if ( '' === $header ) {
+				continue;
+			}
+			$key = $this->normalize_header( $header );
+			if ( isset( $known_keys[ $key ] ) ) {
+				continue;
+			}
+			$final_headers[]       = $header;
+			$known_keys[ $key ]    = true;
+			$headers_changed       = true;
+		}
+
+		if ( $headers_changed && ! empty( $final_headers ) ) {
+			$written = $this->write_header_row( $token, $spreadsheet_id, $sheet_name, $final_headers );
+			if ( is_wp_error( $written ) ) {
+				return $written;
+			}
+		}
+
+		$row = array();
+		foreach ( $final_headers as $header ) {
+			$key   = $this->normalize_header( $header );
+			$row[] = ( '' !== $key && isset( $row_map[ $key ] ) ) ? $row_map[ $key ] : '';
+		}
+
+		return $this->send_append_request( $token, $spreadsheet_id, $sheet_name, $row );
+	}
+
+	/**
+	 * Lower-case header text for matching.
+	 *
+	 * @param string $header Header text.
+	 * @return string
+	 */
+	private function normalize_header( $header ) {
+		return strtolower( trim( (string) $header ) );
+	}
+
+	/**
+	 * Read row 1 (A1:ZZ1) of a tab.
+	 *
+	 * @param string $token          OAuth access token.
+	 * @param string $spreadsheet_id Spreadsheet ID.
+	 * @param string $sheet_name     Sheet tab name.
+	 * @return array|WP_Error
+	 */
+	private function get_header_row( $token, $spreadsheet_id, $sheet_name ) {
+		$safe_tab = str_replace( "'", "''", $sheet_name );
+		$range    = "'" . $safe_tab . "'!A1:ZZ1";
+		$url      = 'https://sheets.googleapis.com/v4/spreadsheets/'
+			. rawurlencode( $spreadsheet_id )
+			. '/values/'
+			. rawurlencode( $range );
+
+		$response = wp_remote_get(
+			$url,
+			array(
+				'timeout'   => 25,
+				'sslverify' => true,
+				'headers'   => array(
+					'Authorization' => 'Bearer ' . $token,
+					'Accept'        => 'application/json',
+				),
+			)
+		);
+
+		if ( is_wp_error( $response ) ) {
+			return new WP_Error( 'wpsus_sheets_http', $response->get_error_message() );
+		}
+
+		$code = (int) wp_remote_retrieve_response_code( $response );
+		$body = (string) wp_remote_retrieve_body( $response );
+
+		if ( 401 === $code ) {
+			return new WP_Error( 'wpsus_api_unauthorized', __( 'Google access token was rejected.', 'wp-sheets-universal-sync' ) );
+		}
+
+		if ( $code < 200 || $code >= 300 ) {
+			return $this->sheets_api_error( $code, $body );
+		}
+
+		$decoded = json_decode( $body, true );
+		$first   = ( is_array( $decoded ) && ! empty( $decoded['values'][0] ) && is_array( $decoded['values'][0] ) ) ? $decoded['values'][0] : array();
+		$row     = array();
+		foreach ( $first as $cell ) {
+			$row[] = is_scalar( $cell ) ? trim( (string) $cell ) : '';
+		}
+		while ( ! empty( $row ) && '' === $row[ count( $row ) - 1 ] ) {
+			array_pop( $row );
+		}
+
+		return $row;
+	}
+
+	/**
+	 * Write the full header row into row 1.
+	 *
+	 * @param string $token          OAuth access token.
+	 * @param string $spreadsheet_id Spreadsheet ID.
+	 * @param string $sheet_name     Sheet tab name.
+	 * @param array  $headers        Header texts.
+	 * @return true|WP_Error
+	 */
+	private function write_header_row( $token, $spreadsheet_id, $sheet_name, array $headers ) {
+		$safe_tab = str_replace( "'", "''", $sheet_name );
+		$range    = "'" . $safe_tab . "'!A1";
+		$url      = 'https://sheets.googleapis.com/v4/spreadsheets/'
+			. rawurlencode( $spreadsheet_id )
+			. '/values/'
+			. rawurlencode( $range )
+			. '?valueInputOption=RAW';
+
+		$header_values = array_map(
+			static function ( $value ) {
+				return is_scalar( $value ) ? (string) $value : '';
+			},
+			array_values( $headers )
+		);
+
+		$response = wp_remote_request(
+			$url,
+			array(
+				'method'    => 'PUT',
+				'timeout'   => 25,
+				'sslverify' => true,
+				'headers'   => array(
+					'Authorization' => 'Bearer ' . $token,
+					'Content-Type'  => 'application/json; charset=utf-8',
+				),
+				'body'      => wp_json_encode( array( 'values' => array( $header_values ) ) ),
+			)
+		);
+
+		if ( is_wp_error( $response ) ) {
+			return new WP_Error( 'wpsus_sheets_http', $response->get_error_message() );
+		}
+
+		$code = (int) wp_remote_retrieve_response_code( $response );
+		$body = (string) wp_remote_retrieve_body( $response );
+
+		if ( 401 === $code ) {
+			return new WP_Error( 'wpsus_api_unauthorized', __( 'Google access token was rejected.', 'wp-sheets-universal-sync' ) );
+		}
+
+		if ( $code < 200 || $code >= 300 ) {
+			return $this->sheets_api_error( $code, $body );
+		}
+
+		return true;
+	}
+
+	/**
+	 * Build a WP_Error from a Google Sheets API error reply.
+	 *
+	 * @param int    $code HTTP status code.
+	 * @param string $body Response body.
+	 * @return WP_Error
+	 */
+	private function sheets_api_error( $code, $body ) {
+		$decoded = json_decode( $body, true );
+		$message = is_array( $decoded ) && isset( $decoded['error']['message'] ) ? (string) $decoded['error']['message'] : substr( wp_strip_all_tags( $body ), 0, 300 );
+		/* translators: 1: HTTP status code, 2: Google API error message. */
+		return new WP_Error( 'wpsus_sheets_api', sprintf( __( 'Google Sheets API returned HTTP %1$d: %2$s', 'wp-sheets-universal-sync' ), $code, $message ) );
+	}
+
+	/**
+	 * Create a new Google Spreadsheet with one tab.
+	 *
+	 * Only the OAuth mode can do this. In Service Account mode the new file belongs
+	 * to the service account and the user cannot open it in Google Drive.
+	 *
+	 * @param string $title      Spreadsheet title.
+	 * @param string $sheet_name First tab name.
+	 * @return array|WP_Error
+	 */
+	public function create_spreadsheet( $title, $sheet_name ) {
+		$settings = WPSUS_Settings::get_settings();
+		$mode     = isset( $settings['connection_mode'] ) ? $settings['connection_mode'] : 'webhook';
+
+		if ( 'oauth' !== $mode ) {
+			return new WP_Error( 'wpsus_create_needs_oauth', __( 'Creating a new spreadsheet needs the Google account (OAuth 2.0) connection. In Service Account mode the new file belongs to the service account and you cannot open it. Connect your Google account first.', 'wp-sheets-universal-sync' ) );
+		}
+
+		$title      = trim( sanitize_text_field( (string) $title ) );
+		$sheet_name = trim( sanitize_text_field( (string) $sheet_name ) );
+
+		if ( '' === $title ) {
+			return new WP_Error( 'wpsus_missing_title', __( 'Enter a name for the new spreadsheet.', 'wp-sheets-universal-sync' ) );
+		}
+		if ( '' === $sheet_name ) {
+			$sheet_name = 'Sheet1';
+		}
+		if ( strlen( $title ) > 200 ) {
+			return new WP_Error( 'wpsus_long_title', __( 'The spreadsheet name is too long. Use 200 characters or fewer.', 'wp-sheets-universal-sync' ) );
+		}
+		if ( strlen( $sheet_name ) > 100 ) {
+			return new WP_Error( 'wpsus_long_sheet_name', __( 'The tab name is too long. Use 100 characters or fewer.', 'wp-sheets-universal-sync' ) );
+		}
+
+		$url  = 'https://sheets.googleapis.com/v4/spreadsheets';
+		$body = array(
+			'properties' => array( 'title' => $title ),
+			'sheets'     => array(
+				array( 'properties' => array( 'title' => $sheet_name ) ),
+			),
+		);
+
+		$token = $this->get_access_token();
+		if ( is_wp_error( $token ) ) {
+			return $token;
+		}
+
+		$result = $this->sheets_request( $token, 'POST', $url, $body );
+
+		if ( is_wp_error( $result ) && 'wpsus_api_unauthorized' === $result->get_error_code() ) {
+			$token = $this->get_access_token( true );
+			if ( is_wp_error( $token ) ) {
+				return $token;
+			}
+			$result = $this->sheets_request( $token, 'POST', $url, $body );
+		}
+
+		if ( is_wp_error( $result ) ) {
+			return $result;
+		}
+
+		if ( empty( $result['spreadsheetId'] ) ) {
+			return new WP_Error( 'wpsus_create_failed', __( 'Google did not return the new spreadsheet. Try again.', 'wp-sheets-universal-sync' ) );
+		}
+
+		return array(
+			'spreadsheet_id'  => (string) $result['spreadsheetId'],
+			'spreadsheet_url' => isset( $result['spreadsheetUrl'] ) ? (string) $result['spreadsheetUrl'] : 'https://docs.google.com/spreadsheets/d/' . (string) $result['spreadsheetId'] . '/edit',
+			'sheet_name'      => $sheet_name,
+		);
+	}
+
+	/**
+	 * Add a new tab to an existing spreadsheet.
+	 *
+	 * Works with OAuth and Service Account modes when the account can edit the sheet.
+	 *
+	 * @param string $spreadsheet_id Spreadsheet ID.
+	 * @param string $sheet_name     New tab name.
+	 * @return array|WP_Error
+	 */
+	public function add_sheet( $spreadsheet_id, $sheet_name ) {
+		$spreadsheet_id = trim( (string) $spreadsheet_id );
+		$sheet_name     = trim( sanitize_text_field( (string) $sheet_name ) );
+
+		if ( '' === $spreadsheet_id || '' === $sheet_name ) {
+			return new WP_Error( 'wpsus_missing_target', __( 'Enter the Spreadsheet ID and the new tab name.', 'wp-sheets-universal-sync' ) );
+		}
+		if ( ! preg_match( '/^[A-Za-z0-9_-]{10,200}$/', $spreadsheet_id ) ) {
+			return new WP_Error( 'wpsus_bad_spreadsheet_id', __( 'Spreadsheet ID format is not valid.', 'wp-sheets-universal-sync' ) );
+		}
+		if ( strlen( $sheet_name ) > 100 ) {
+			return new WP_Error( 'wpsus_long_sheet_name', __( 'The tab name is too long. Use 100 characters or fewer.', 'wp-sheets-universal-sync' ) );
+		}
+
+		$base = 'https://sheets.googleapis.com/v4/spreadsheets/' . rawurlencode( $spreadsheet_id );
+		$url  = $base . '?fields=spreadsheetUrl,sheets.properties.title';
+
+		$token = $this->get_access_token();
+		if ( is_wp_error( $token ) ) {
+			return $token;
+		}
+
+		$info = $this->sheets_request( $token, 'GET', $url );
+		if ( is_wp_error( $info ) && 'wpsus_api_unauthorized' === $info->get_error_code() ) {
+			$token = $this->get_access_token( true );
+			if ( is_wp_error( $token ) ) {
+				return $token;
+			}
+			$info = $this->sheets_request( $token, 'GET', $url );
+		}
+		if ( is_wp_error( $info ) ) {
+			return $info;
+		}
+
+		$sheet_url = isset( $info['spreadsheetUrl'] ) ? (string) $info['spreadsheetUrl'] : 'https://docs.google.com/spreadsheets/d/' . $spreadsheet_id . '/edit';
+		$wanted    = strtolower( $sheet_name );
+
+		if ( ! empty( $info['sheets'] ) && is_array( $info['sheets'] ) ) {
+			foreach ( $info['sheets'] as $sheet ) {
+				$title = isset( $sheet['properties']['title'] ) ? (string) $sheet['properties']['title'] : '';
+				if ( strtolower( trim( $title ) ) === $wanted ) {
+					return array(
+						'spreadsheet_id'  => $spreadsheet_id,
+						'spreadsheet_url' => $sheet_url,
+						'sheet_name'      => $title,
+						'already_exists'  => true,
+					);
+				}
+			}
+		}
+
+		$result = $this->sheets_request(
+			$token,
+			'POST',
+			$base . ':batchUpdate',
+			array(
+				'requests' => array(
+					array( 'addSheet' => array( 'properties' => array( 'title' => $sheet_name ) ) ),
+				),
+			)
+		);
+
+		if ( is_wp_error( $result ) ) {
+			return $result;
+		}
+
+		return array(
+			'spreadsheet_id'  => $spreadsheet_id,
+			'spreadsheet_url' => $sheet_url,
+			'sheet_name'      => $sheet_name,
+			'already_exists'  => false,
+		);
+	}
+
+	/**
+	 * Send one JSON request to the Google Sheets API.
+	 *
+	 * @param string     $token  OAuth access token.
+	 * @param string     $method HTTP method.
+	 * @param string     $url    Full URL.
+	 * @param array|null $body   Optional JSON body.
+	 * @return array|WP_Error Decoded reply.
+	 */
+	private function sheets_request( $token, $method, $url, $body = null ) {
+		$args = array(
+			'method'    => $method,
+			'timeout'   => 25,
+			'sslverify' => true,
+			'headers'   => array(
+				'Authorization' => 'Bearer ' . $token,
+				'Accept'        => 'application/json',
+			),
+		);
+
+		if ( null !== $body ) {
+			$args['headers']['Content-Type'] = 'application/json; charset=utf-8';
+			$args['body']                    = wp_json_encode( $body );
+		}
+
+		$response = wp_remote_request( $url, $args );
+
+		if ( is_wp_error( $response ) ) {
+			return new WP_Error( 'wpsus_sheets_http', $response->get_error_message() );
+		}
+
+		$code = (int) wp_remote_retrieve_response_code( $response );
+		$raw  = (string) wp_remote_retrieve_body( $response );
+
+		if ( 401 === $code ) {
+			return new WP_Error( 'wpsus_api_unauthorized', __( 'Google access token was rejected.', 'wp-sheets-universal-sync' ) );
+		}
+
+		if ( $code < 200 || $code >= 300 ) {
+			return $this->sheets_api_error( $code, $raw );
+		}
+
+		$decoded = json_decode( $raw, true );
+		return is_array( $decoded ) ? $decoded : array();
+	}
+
+	/**
+	 * List the header row (row 1) of a tab.
+	 *
+	 * @param string $spreadsheet_id Spreadsheet ID.
+	 * @param string $sheet_name     Sheet tab name.
+	 * @return array|WP_Error
+	 */
+	public function get_columns( $spreadsheet_id, $sheet_name ) {
+		$check = $this->validate_target( $spreadsheet_id, $sheet_name );
+		if ( is_wp_error( $check ) ) {
+			return $check;
+		}
+
+		$spreadsheet_id = trim( (string) $spreadsheet_id );
+		$sheet_name     = trim( (string) $sheet_name );
+
+		return $this->run_with_token(
+			function ( $token ) use ( $spreadsheet_id, $sheet_name ) {
+				return $this->get_header_row( $token, $spreadsheet_id, $sheet_name );
+			}
+		);
+	}
+
+	/**
+	 * Add a new header column at the end of row 1.
+	 *
+	 * @param string $spreadsheet_id Spreadsheet ID.
+	 * @param string $sheet_name     Sheet tab name.
+	 * @param string $header         New column header.
+	 * @return array|WP_Error New header list.
+	 */
+	public function add_column( $spreadsheet_id, $sheet_name, $header ) {
+		$check = $this->validate_target( $spreadsheet_id, $sheet_name );
+		if ( is_wp_error( $check ) ) {
+			return $check;
+		}
+
+		$header = trim( sanitize_text_field( (string) $header ) );
+		if ( '' === $header ) {
+			return new WP_Error( 'wpsus_missing_header', __( 'Enter a name for the new column.', 'wp-sheets-universal-sync' ) );
+		}
+		if ( strlen( $header ) > 100 ) {
+			return new WP_Error( 'wpsus_long_header', __( 'The column name is too long. Use 100 characters or fewer.', 'wp-sheets-universal-sync' ) );
+		}
+
+		$spreadsheet_id = trim( (string) $spreadsheet_id );
+		$sheet_name     = trim( (string) $sheet_name );
+
+		return $this->run_with_token(
+			function ( $token ) use ( $spreadsheet_id, $sheet_name, $header ) {
+				$headers = $this->get_header_row( $token, $spreadsheet_id, $sheet_name );
+				if ( is_wp_error( $headers ) ) {
+					return $headers;
+				}
+				foreach ( $headers as $existing ) {
+					if ( $this->normalize_header( $existing ) === $this->normalize_header( $header ) ) {
+						/* translators: %s: column name. */
+						return new WP_Error( 'wpsus_column_exists', sprintf( __( 'A column named "%s" already exists.', 'wp-sheets-universal-sync' ), $header ) );
+					}
+				}
+				$written = $this->write_cell( $token, $spreadsheet_id, $sheet_name, $this->column_letter( count( $headers ) ) . '1', $header );
+				if ( is_wp_error( $written ) ) {
+					return $written;
+				}
+				$headers[] = $header;
+				return $headers;
+			}
+		);
+	}
+
+	/**
+	 * Rename one header cell in row 1.
+	 *
+	 * @param string $spreadsheet_id Spreadsheet ID.
+	 * @param string $sheet_name     Sheet tab name.
+	 * @param int    $index          Zero-based column index.
+	 * @param string $header         New column header.
+	 * @return array|WP_Error New header list.
+	 */
+	public function rename_column( $spreadsheet_id, $sheet_name, $index, $header ) {
+		$check = $this->validate_target( $spreadsheet_id, $sheet_name );
+		if ( is_wp_error( $check ) ) {
+			return $check;
+		}
+
+		$index  = (int) $index;
+		$header = trim( sanitize_text_field( (string) $header ) );
+		if ( $index < 0 ) {
+			return new WP_Error( 'wpsus_bad_index', __( 'Column index is not valid.', 'wp-sheets-universal-sync' ) );
+		}
+		if ( '' === $header ) {
+			return new WP_Error( 'wpsus_missing_header', __( 'Enter a name for the column.', 'wp-sheets-universal-sync' ) );
+		}
+		if ( strlen( $header ) > 100 ) {
+			return new WP_Error( 'wpsus_long_header', __( 'The column name is too long. Use 100 characters or fewer.', 'wp-sheets-universal-sync' ) );
+		}
+
+		$spreadsheet_id = trim( (string) $spreadsheet_id );
+		$sheet_name     = trim( (string) $sheet_name );
+
+		return $this->run_with_token(
+			function ( $token ) use ( $spreadsheet_id, $sheet_name, $index, $header ) {
+				$headers = $this->get_header_row( $token, $spreadsheet_id, $sheet_name );
+				if ( is_wp_error( $headers ) ) {
+					return $headers;
+				}
+				if ( ! isset( $headers[ $index ] ) ) {
+					return new WP_Error( 'wpsus_column_missing', __( 'That column was not found. Load the columns again.', 'wp-sheets-universal-sync' ) );
+				}
+				foreach ( $headers as $i => $existing ) {
+					if ( (int) $i !== $index && $this->normalize_header( $existing ) === $this->normalize_header( $header ) ) {
+						/* translators: %s: column name. */
+						return new WP_Error( 'wpsus_column_exists', sprintf( __( 'A column named "%s" already exists.', 'wp-sheets-universal-sync' ), $header ) );
+					}
+				}
+				$written = $this->write_cell( $token, $spreadsheet_id, $sheet_name, $this->column_letter( $index ) . '1', $header );
+				if ( is_wp_error( $written ) ) {
+					return $written;
+				}
+				$headers[ $index ] = $header;
+				return array_values( $headers );
+			}
+		);
+	}
+
+	/**
+	 * Delete one column and all of its data.
+	 *
+	 * @param string $spreadsheet_id Spreadsheet ID.
+	 * @param string $sheet_name     Sheet tab name.
+	 * @param int    $index          Zero-based column index.
+	 * @return array|WP_Error New header list.
+	 */
+	public function delete_column( $spreadsheet_id, $sheet_name, $index ) {
+		$check = $this->validate_target( $spreadsheet_id, $sheet_name );
+		if ( is_wp_error( $check ) ) {
+			return $check;
+		}
+
+		$index = (int) $index;
+		if ( $index < 0 ) {
+			return new WP_Error( 'wpsus_bad_index', __( 'Column index is not valid.', 'wp-sheets-universal-sync' ) );
+		}
+
+		$spreadsheet_id = trim( (string) $spreadsheet_id );
+		$sheet_name     = trim( (string) $sheet_name );
+
+		return $this->run_with_token(
+			function ( $token ) use ( $spreadsheet_id, $sheet_name, $index ) {
+				$headers = $this->get_header_row( $token, $spreadsheet_id, $sheet_name );
+				if ( is_wp_error( $headers ) ) {
+					return $headers;
+				}
+				if ( ! isset( $headers[ $index ] ) ) {
+					return new WP_Error( 'wpsus_column_missing', __( 'That column was not found. Load the columns again.', 'wp-sheets-universal-sync' ) );
+				}
+				$sheet_id = $this->get_sheet_id( $token, $spreadsheet_id, $sheet_name );
+				if ( is_wp_error( $sheet_id ) ) {
+					return $sheet_id;
+				}
+				$result = $this->sheets_request(
+					$token,
+					'POST',
+					'https://sheets.googleapis.com/v4/spreadsheets/' . rawurlencode( $spreadsheet_id ) . ':batchUpdate',
+					array(
+						'requests' => array(
+							array(
+								'deleteDimension' => array(
+									'range' => array(
+										'sheetId'    => $sheet_id,
+										'dimension'  => 'COLUMNS',
+										'startIndex' => $index,
+										'endIndex'   => $index + 1,
+									),
+								),
+							),
+						),
+					)
+				);
+				if ( is_wp_error( $result ) ) {
+					return $result;
+				}
+				array_splice( $headers, $index, 1 );
+				return array_values( $headers );
+			}
+		);
+	}
+
+	/**
+	 * Move one column left or right.
+	 *
+	 * @param string $spreadsheet_id Spreadsheet ID.
+	 * @param string $sheet_name     Sheet tab name.
+	 * @param int    $index          Zero-based column index.
+	 * @param string $direction      up or down.
+	 * @return array|WP_Error New header list.
+	 */
+	public function move_column( $spreadsheet_id, $sheet_name, $index, $direction ) {
+		$check = $this->validate_target( $spreadsheet_id, $sheet_name );
+		if ( is_wp_error( $check ) ) {
+			return $check;
+		}
+
+		$index     = (int) $index;
+		$direction = 'up' === $direction ? 'up' : 'down';
+		if ( $index < 0 ) {
+			return new WP_Error( 'wpsus_bad_index', __( 'Column index is not valid.', 'wp-sheets-universal-sync' ) );
+		}
+
+		$spreadsheet_id = trim( (string) $spreadsheet_id );
+		$sheet_name     = trim( (string) $sheet_name );
+
+		return $this->run_with_token(
+			function ( $token ) use ( $spreadsheet_id, $sheet_name, $index, $direction ) {
+				$headers = $this->get_header_row( $token, $spreadsheet_id, $sheet_name );
+				if ( is_wp_error( $headers ) ) {
+					return $headers;
+				}
+				if ( ! isset( $headers[ $index ] ) ) {
+					return new WP_Error( 'wpsus_column_missing', __( 'That column was not found. Load the columns again.', 'wp-sheets-universal-sync' ) );
+				}
+				$target = 'up' === $direction ? $index - 1 : $index + 1;
+				if ( $target < 0 || $target >= count( $headers ) ) {
+					return array_values( $headers );
+				}
+				$sheet_id = $this->get_sheet_id( $token, $spreadsheet_id, $sheet_name );
+				if ( is_wp_error( $sheet_id ) ) {
+					return $sheet_id;
+				}
+				$destination = 'up' === $direction ? $index - 1 : $index + 2;
+				$result      = $this->sheets_request(
+					$token,
+					'POST',
+					'https://sheets.googleapis.com/v4/spreadsheets/' . rawurlencode( $spreadsheet_id ) . ':batchUpdate',
+					array(
+						'requests' => array(
+							array(
+								'moveDimension' => array(
+									'dimension'        => 'COLUMNS',
+									'startIndex'       => $index,
+									'endIndex'         => $index + 1,
+									'destinationIndex' => $destination,
+								),
+							),
+						),
+					)
+				);
+				if ( is_wp_error( $result ) ) {
+					return $result;
+				}
+				$moved = $headers[ $index ];
+				array_splice( $headers, $index, 1 );
+				array_splice( $headers, $target, 0, array( $moved ) );
+				return array_values( $headers );
+			}
+		);
+	}
+
+	/**
+	 * Read the values of a tab, up to PREVIEW_ROWS rows.
+	 *
+	 * @param string $spreadsheet_id Spreadsheet ID.
+	 * @param string $sheet_name     Sheet tab name.
+	 * @return array|WP_Error { rows: string[][], truncated: bool }
+	 */
+	public function get_values( $spreadsheet_id, $sheet_name ) {
+		$check = $this->validate_target( $spreadsheet_id, $sheet_name );
+		if ( is_wp_error( $check ) ) {
+			return $check;
+		}
+
+		$spreadsheet_id = trim( (string) $spreadsheet_id );
+		$sheet_name     = trim( (string) $sheet_name );
+
+		return $this->run_with_token(
+			function ( $token ) use ( $spreadsheet_id, $sheet_name ) {
+				$safe_tab = str_replace( "'", "''", $sheet_name );
+				$range    = "'" . $safe_tab . "'!A1:ZZ" . ( self::PREVIEW_ROWS + 1 );
+				$url      = 'https://sheets.googleapis.com/v4/spreadsheets/'
+					. rawurlencode( $spreadsheet_id )
+					. '/values/'
+					. rawurlencode( $range )
+					. '?valueRenderOption=FORMATTED_VALUE&majorDimension=ROWS';
+
+				$result = $this->sheets_request( $token, 'GET', $url );
+				if ( is_wp_error( $result ) ) {
+					return $result;
+				}
+
+				$rows = array();
+				if ( ! empty( $result['values'] ) && is_array( $result['values'] ) ) {
+					foreach ( $result['values'] as $raw_row ) {
+						if ( ! is_array( $raw_row ) ) {
+							continue;
+						}
+						$row = array();
+						foreach ( $raw_row as $cell ) {
+							$row[] = is_scalar( $cell ) ? (string) $cell : '';
+						}
+						while ( ! empty( $row ) && '' === $row[ count( $row ) - 1 ] ) {
+							array_pop( $row );
+						}
+						if ( ! empty( $row ) ) {
+							$rows[] = $row;
+						}
+					}
+				}
+
+				$truncated = count( $rows ) > self::PREVIEW_ROWS;
+				if ( $truncated ) {
+					$rows = array_slice( $rows, 0, self::PREVIEW_ROWS );
+				}
+
+				return array(
+					'rows'      => $rows,
+					'truncated' => $truncated,
+				);
+			}
+		);
+	}
+
+	/**
+	 * Clear the values in a tab. Keep row 1 when $keep_header is true.
+	 *
+	 * @param string $spreadsheet_id Spreadsheet ID.
+	 * @param string $sheet_name     Sheet tab name.
+	 * @param bool   $keep_header    Keep the header row (row 1).
+	 * @return true|WP_Error
+	 */
+	public function clear_sheet( $spreadsheet_id, $sheet_name, $keep_header = true ) {
+		$check = $this->validate_target( $spreadsheet_id, $sheet_name );
+		if ( is_wp_error( $check ) ) {
+			return $check;
+		}
+
+		$spreadsheet_id = trim( (string) $spreadsheet_id );
+		$sheet_name     = trim( (string) $sheet_name );
+		$keep_header    = (bool) $keep_header;
+
+		return $this->run_with_token(
+			function ( $token ) use ( $spreadsheet_id, $sheet_name, $keep_header ) {
+				$safe_tab = str_replace( "'", "''", $sheet_name );
+				$range    = "'" . $safe_tab . "'!" . ( $keep_header ? 'A2:ZZ' : 'A1:ZZ' );
+				$url      = 'https://sheets.googleapis.com/v4/spreadsheets/'
+					. rawurlencode( $spreadsheet_id )
+					. '/values/'
+					. rawurlencode( $range )
+					. ':clear';
+
+				$result = $this->sheets_request( $token, 'POST', $url );
+
+				return is_wp_error( $result ) ? $result : true;
+			}
+		);
+	}
+
+	/**
+	 * Check the Spreadsheet ID and tab name before an API call.
+	 *
+	 * @param string $spreadsheet_id Spreadsheet ID.
+	 * @param string $sheet_name     Sheet tab name.
+	 * @return true|WP_Error
+	 */
+	private function validate_target( $spreadsheet_id, $sheet_name ) {
+		$settings = WPSUS_Settings::get_settings();
+		$mode     = isset( $settings['connection_mode'] ) ? $settings['connection_mode'] : 'webhook';
+
+		if ( 'service_account' !== $mode && 'oauth' !== $mode ) {
+			return new WP_Error( 'wpsus_columns_need_api', __( 'Sheet tools need the Google account (OAuth 2.0) or Service Account connection. Webhook mode cannot read or change the sheet.', 'wp-sheets-universal-sync' ) );
+		}
+
+		$spreadsheet_id = trim( (string) $spreadsheet_id );
+		$sheet_name     = trim( (string) $sheet_name );
+
+		if ( '' === $spreadsheet_id || '' === $sheet_name ) {
+			return new WP_Error( 'wpsus_missing_target', __( 'Spreadsheet ID and Sheet name are required.', 'wp-sheets-universal-sync' ) );
+		}
+
+		if ( ! preg_match( '/^[A-Za-z0-9_-]{10,200}$/', $spreadsheet_id ) ) {
+			return new WP_Error( 'wpsus_bad_spreadsheet_id', __( 'Spreadsheet ID format is not valid.', 'wp-sheets-universal-sync' ) );
+		}
+
+		return true;
+	}
+
+	/**
+	 * Run an API step with the saved token. Retry once after a token refresh.
+	 *
+	 * @param callable $callback Receives the access token.
+	 * @return mixed
+	 */
+	private function run_with_token( $callback ) {
+		$token = $this->get_access_token();
+		if ( is_wp_error( $token ) ) {
+			return $token;
+		}
+
+		$result = $callback( $token );
+
+		if ( is_wp_error( $result ) && 'wpsus_api_unauthorized' === $result->get_error_code() ) {
+			$token = $this->get_access_token( true );
+			if ( is_wp_error( $token ) ) {
+				return $token;
+			}
+			$result = $callback( $token );
+		}
+
+		return $result;
+	}
+
+	/**
+	 * Find the numeric sheetId of a tab by its name.
+	 *
+	 * @param string $token          OAuth access token.
+	 * @param string $spreadsheet_id Spreadsheet ID.
+	 * @param string $sheet_name     Sheet tab name.
+	 * @return int|WP_Error
+	 */
+	private function get_sheet_id( $token, $spreadsheet_id, $sheet_name ) {
+		$url  = 'https://sheets.googleapis.com/v4/spreadsheets/' . rawurlencode( $spreadsheet_id ) . '?fields=' . rawurlencode( 'sheets.properties(sheetId,title)' );
+		$info = $this->sheets_request( $token, 'GET', $url );
+		if ( is_wp_error( $info ) ) {
+			return $info;
+		}
+
+		$wanted = strtolower( trim( (string) $sheet_name ) );
+		if ( ! empty( $info['sheets'] ) && is_array( $info['sheets'] ) ) {
+			foreach ( $info['sheets'] as $sheet ) {
+				$title = isset( $sheet['properties']['title'] ) ? strtolower( trim( (string) $sheet['properties']['title'] ) ) : '';
+				if ( $title === $wanted && isset( $sheet['properties']['sheetId'] ) ) {
+					return (int) $sheet['properties']['sheetId'];
+				}
+			}
+		}
+
+		return new WP_Error( 'wpsus_tab_missing', __( 'The tab was not found in that spreadsheet. Check the Spreadsheet ID and tab name.', 'wp-sheets-universal-sync' ) );
+	}
+
+	/**
+	 * Write one cell in row 1 of a tab.
+	 *
+	 * @param string $token          OAuth access token.
+	 * @param string $spreadsheet_id Spreadsheet ID.
+	 * @param string $sheet_name     Sheet tab name.
+	 * @param string $a1             Cell address, for example C1.
+	 * @param string $value          Cell text.
+	 * @return true|WP_Error
+	 */
+	private function write_cell( $token, $spreadsheet_id, $sheet_name, $a1, $value ) {
+		$safe_tab = str_replace( "'", "''", $sheet_name );
+		$range    = "'" . $safe_tab . "'!" . $a1;
+		$url      = 'https://sheets.googleapis.com/v4/spreadsheets/'
+			. rawurlencode( $spreadsheet_id )
+			. '/values/'
+			. rawurlencode( $range )
+			. '?valueInputOption=RAW';
+
+		$result = $this->sheets_request( $token, 'PUT', $url, array( 'values' => array( array( (string) $value ) ) ) );
+
+		return is_wp_error( $result ) ? $result : true;
+	}
+
+	/**
+	 * Column letter for a zero-based column index. 0 = A, 25 = Z, 26 = AA.
+	 *
+	 * @param int $index Zero-based column index.
+	 * @return string
+	 */
+	private function column_letter( $index ) {
+		$index  = (int) $index;
+		$letter = '';
+		do {
+			$letter = chr( 65 + ( $index % 26 ) ) . $letter;
+			$index  = intdiv( $index, 26 ) - 1;
+		} while ( $index >= 0 );
+		return $letter;
 	}
 
 	/**
@@ -229,10 +1163,7 @@ class WPSUS_Google_Sheets {
 		}
 
 		if ( $code < 200 || $code >= 300 ) {
-			$decoded = json_decode( $body, true );
-			$message = is_array( $decoded ) && isset( $decoded['error']['message'] ) ? (string) $decoded['error']['message'] : substr( wp_strip_all_tags( $body ), 0, 300 );
-			/* translators: 1: HTTP status code, 2: Google API error message. */
-			return new WP_Error( 'wpsus_sheets_api', sprintf( __( 'Google Sheets API returned HTTP %1$d: %2$s', 'wp-sheets-universal-sync' ), $code, $message ) );
+			return $this->sheets_api_error( $code, $body );
 		}
 
 		return true;
