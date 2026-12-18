@@ -124,6 +124,9 @@ class WPSUS_Sync_Log {
 	 * @return void
 	 */
 	public static function ensure_key() {
+		if ( self::get_defined_key() ) {
+			return;
+		}
 		$key = get_option( self::KEY_OPTION );
 		if ( is_string( $key ) && strlen( $key ) >= 32 ) {
 			return;
@@ -135,6 +138,19 @@ class WPSUS_Sync_Log {
 			$key = wp_generate_password( 64, true, true );
 		}
 		update_option( self::KEY_OPTION, $key, false );
+	}
+
+	/**
+	 * Optional signing key from wp-config.php. Keeps the key out of the database.
+	 * Add: define( 'WPSUS_LOG_KEY', 'a long random string of 32 or more characters' );
+	 *
+	 * @return string
+	 */
+	private static function get_defined_key() {
+		if ( defined( 'WPSUS_LOG_KEY' ) && is_string( WPSUS_LOG_KEY ) && strlen( WPSUS_LOG_KEY ) >= 32 ) {
+			return WPSUS_LOG_KEY;
+		}
+		return '';
 	}
 
 	/**
@@ -167,7 +183,10 @@ class WPSUS_Sync_Log {
 	 */
 	private static function sign_row( array $row ) {
 		self::ensure_key();
-		$key = (string) get_option( self::KEY_OPTION );
+		$key = self::get_defined_key();
+		if ( '' === $key ) {
+			$key = (string) get_option( self::KEY_OPTION );
+		}
 
 		$parts = array(
 			(string) ( isset( $row['id'] ) ? $row['id'] : '' ),

@@ -288,7 +288,7 @@ class WPSUS_Google_OAuth {
 			return new WP_Error( 'wpsus_oauth_no_refresh', __( 'Google did not return a refresh token. Remove this app from your Google Account permissions and connect again.', 'wp-sheets-universal-sync' ) );
 		}
 
-		$email = self::email_from_id_token( isset( $body['id_token'] ) ? (string) $body['id_token'] : '' );
+		$email = self::fetch_email( (string) $body['access_token'] );
 		if ( '' === $email ) {
 			$email = (string) $previous['email'];
 		}
@@ -307,23 +307,37 @@ class WPSUS_Google_OAuth {
 	}
 
 	/**
-	 * Read the email claim from the ID token. The token comes straight from Google's token endpoint over TLS.
+	 * Read the Google account email from the userinfo endpoint with the new access token.
+	 * The answer comes over TLS from Google and is not decoded from an unverified token.
 	 *
-	 * @param string $id_token ID token (JWT).
+	 * @param string $access_token Google access token.
 	 * @return string
 	 */
-	private static function email_from_id_token( $id_token ) {
-		$parts = explode( '.', $id_token );
-		if ( count( $parts ) < 2 ) {
+	private static function fetch_email( $access_token ) {
+		$access_token = trim( (string) $access_token );
+		if ( '' === $access_token ) {
 			return '';
 		}
-		$payload = strtr( $parts[1], '-_', '+/' );
-		$payload = base64_decode( $payload . str_repeat( '=', ( 4 - strlen( $payload ) % 4 ) % 4 ), true ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- JWT payload decoding.
-		if ( false === $payload ) {
+		$response = wp_remote_get(
+			'https://openidconnect.googleapis.com/v1/userinfo',
+			array(
+				'timeout'     => 10,
+				'sslverify'   => true,
+				'redirection' => 0,
+				'headers'     => array(
+					'Authorization' => 'Bearer ' . $access_token,
+					'Accept'        => 'application/json',
+				),
+			)
+		);
+		if ( is_wp_error( $response ) || 200 !== (int) wp_remote_retrieve_response_code( $response ) ) {
 			return '';
 		}
-		$claims = json_decode( $payload, true );
+		$claims = json_decode( (string) wp_remote_retrieve_body( $response ), true );
 		if ( ! is_array( $claims ) || empty( $claims['email'] ) || ! is_email( (string) $claims['email'] ) ) {
+			return '';
+		}
+		if ( isset( $claims['email_verified'] ) && ! $claims['email_verified'] ) {
 			return '';
 		}
 		return (string) $claims['email'];

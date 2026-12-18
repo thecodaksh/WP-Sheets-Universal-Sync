@@ -32,18 +32,17 @@ if ( ! function_exists( 'wpsus_uninstall_site' ) ) {
 
 		// Cached Google access tokens (key uses an md5 hash, so delete by prefix pattern).
 		$wpsus_options_table = $wpdb->options;
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- uninstall cleanup.
-		$wpdb->query(
-			$wpdb->prepare(
-				"DELETE FROM {$wpsus_options_table} WHERE option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s",
-				$wpdb->esc_like( '_transient_wpsus_sa_token_' ) . '%',
-				$wpdb->esc_like( '_transient_timeout_wpsus_sa_token_' ) . '%',
-				$wpdb->esc_like( '_transient_wpsus_oauth_state_' ) . '%',
-				$wpdb->esc_like( '_transient_timeout_wpsus_oauth_state_' ) . '%',
-				$wpdb->esc_like( '_transient_wpsus_oauth_notice_' ) . '%',
-				$wpdb->esc_like( '_transient_timeout_wpsus_oauth_notice_' ) . '%'
-			)
-		);
+		$wpsus_transients    = array( 'wpsus_sa_token_', 'wpsus_oauth_state_', 'wpsus_oauth_notice_', 'wpsus_log_t_', 'wpsus_syslog_t_', 'wpsus_login_fail_t_', 'wpsus_wizard_err_' );
+		$wpsus_placeholders  = array();
+		$wpsus_like_args     = array();
+		foreach ( $wpsus_transients as $wpsus_prefix ) {
+			$wpsus_placeholders[] = 'option_name LIKE %s';
+			$wpsus_like_args[]    = $wpdb->esc_like( '_transient_' . $wpsus_prefix ) . '%';
+			$wpsus_placeholders[] = 'option_name LIKE %s';
+			$wpsus_like_args[]    = $wpdb->esc_like( '_transient_timeout_' . $wpsus_prefix ) . '%';
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.NotPrepared -- uninstall cleanup; placeholders are built above.
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpsus_options_table} WHERE " . implode( ' OR ', $wpsus_placeholders ), $wpsus_like_args ) );
 
 		// Log table.
 		$wpsus_log_table = $wpdb->prefix . 'wpsus_logs';

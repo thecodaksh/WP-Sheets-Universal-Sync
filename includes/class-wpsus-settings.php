@@ -212,8 +212,14 @@ class WPSUS_Settings {
 			$webhook_url = (string) $previous['webhook_url'];
 		}
 
-		$json = isset( $input['service_account_json'] ) ? trim( sanitize_textarea_field( (string) $input['service_account_json'] ) ) : '';
-		if ( '' !== $json ) {
+		$json_input = isset( $input['service_account_json'] ) ? trim( sanitize_textarea_field( (string) $input['service_account_json'] ) ) : '';
+		$json       = $json_input;
+		if ( ! empty( $input['clear_service_account_json'] ) ) {
+			$json = '';
+		} elseif ( '' === $json_input ) {
+			// The saved key is not printed back into the form, so a blank field keeps it.
+			$json = (string) $previous['service_account_json'];
+		} else {
 			$decoded = json_decode( $json, true );
 			$valid   = is_array( $decoded )
 				&& ! empty( $decoded['client_email'] )
@@ -303,9 +309,18 @@ class WPSUS_Settings {
 	 */
 	public function render_service_account_field() {
 		$settings = self::get_settings();
+		$has_json = '' !== trim( (string) $settings['service_account_json'] );
 		?>
-		<textarea class="large-text code" rows="8" name="<?php echo esc_attr( self::OPTION ); ?>[service_account_json]" autocomplete="off" spellcheck="false"><?php echo esc_textarea( $settings['service_account_json'] ); ?></textarea>
-		<p class="description"><?php esc_html_e( 'Paste the full JSON key file of a Google Cloud service account. Share each target spreadsheet with the service account email (Editor access). Keep this key private.', 'wp-sheets-universal-sync' ); ?></p>
+		<textarea class="large-text code" rows="8" name="<?php echo esc_attr( self::OPTION ); ?>[service_account_json]" autocomplete="off" spellcheck="false" placeholder="<?php echo $has_json ? esc_attr__( 'A Service Account JSON is saved. Leave blank to keep it, or paste a new JSON to replace it.', 'wp-sheets-universal-sync' ) : esc_attr( '{"type":"service_account", ...}', 'wp-sheets-universal-sync' ); ?>"></textarea>
+		<p class="description"><?php esc_html_e( 'Paste the full JSON key file of a Google Cloud service account. Share each target spreadsheet with the service account email (Editor access). Keep this key private. The saved key is hidden and not printed on this page.', 'wp-sheets-universal-sync' ); ?></p>
+		<?php if ( $has_json ) : ?>
+			<p>
+				<label>
+					<input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[clear_service_account_json]" value="1" />
+					<?php esc_html_e( 'Remove the saved Service Account JSON', 'wp-sheets-universal-sync' ); ?>
+				</label>
+			</p>
+		<?php endif; ?>
 		<?php
 	}
 

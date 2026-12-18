@@ -41,6 +41,22 @@ class WPSUS_Google_Sheets {
 	}
 
 	/**
+	 * Stop form data from becoming a formula in the sheet.
+	 * Apps Script appendRow() and setValues() can parse formula-like text.
+	 * A cell that starts with =, +, -, @, tab, or carriage return gets a leading apostrophe.
+	 *
+	 * @param mixed $value Cell value.
+	 * @return string
+	 */
+	private static function escape_formula_value( $value ) {
+		$value = is_scalar( $value ) ? (string) $value : '';
+		if ( '' !== $value && in_array( $value[0], array( '=', '+', '-', '@', "\t", "\r" ), true ) ) {
+			return "'" . $value;
+		}
+		return $value;
+	}
+
+	/**
 	 * Append one row to a sheet using the configured connection mode.
 	 *
 	 * @param string $spreadsheet_id Spreadsheet ID or URL fragment.
@@ -1017,7 +1033,7 @@ class WPSUS_Google_Sheets {
 		$payload = array(
 			'spreadsheet_id' => (string) $spreadsheet_id,
 			'sheet_name'     => (string) $sheet_name,
-			'values'         => array_values( $values ),
+			'values'         => array_map( array( __CLASS__, 'escape_formula_value' ), array_values( $values ) ),
 			'submitted_at'   => gmdate( 'c' ),
 			'source'         => isset( $extra['form_title'] ) ? (string) $extra['form_title'] : '',
 		);

@@ -1613,7 +1613,11 @@ class WPSUS_Admin_UI {
 			. "    var ss = SpreadsheetApp.openById(data.spreadsheet_id);\n"
 			. "    var sheet = ss.getSheetByName(data.sheet_name);\n"
 			. "    if (!sheet) { sheet = ss.insertSheet(data.sheet_name); }\n"
-			. "    sheet.appendRow(data.values);\n"
+			. "    var row = sheet.getLastRow() + 1;\n"
+			. "    var width = Math.max(1, data.values.length);\n"
+			. "    var range = sheet.getRange(row, 1, 1, width);\n"
+			. "    range.setNumberFormat('@');\n"
+			. "    range.setValues([data.values]);\n"
 			. "    return ContentService.createTextOutput(JSON.stringify({ success: true }))\n"
 			. "      .setMimeType(ContentService.MimeType.JSON);\n"
 			. "  } catch (err) {\n"
@@ -1723,6 +1727,7 @@ class WPSUS_Admin_UI {
 					<ul>
 						<li><?php esc_html_e( 'Sync Logs shows errors from Google Sheets, forms, Email / SMTP, the plugin, AI, security and WordPress.', 'wp-sheets-universal-sync' ); ?></li>
 						<li><?php esc_html_e( 'Each log row has a SHA-256 signature (HMAC) made with a secret site key. Click "Verify signatures" to check that nobody changed the log rows.', 'wp-sheets-universal-sync' ); ?></li>
+						<li><?php esc_html_e( 'For stronger protection, add define( "WPSUS_LOG_KEY", "your long random secret" ) in wp-config.php before you collect logs. The key then stays outside the database. Do not change it later, because old rows will fail the signature check.', 'wp-sheets-universal-sync' ); ?></li>
 						<li><?php esc_html_e( 'A failed sync or email never stops the visitor from submitting a form.', 'wp-sheets-universal-sync' ); ?></li>
 					</ul>
 				</details>
@@ -2077,6 +2082,7 @@ class WPSUS_Admin_UI {
 		$connected  = WPSUS_Google_OAuth::is_connected();
 		$notice     = WPSUS_Google_OAuth::pull_notice();
 		$has_secret = '' !== trim( (string) $settings['oauth_client_secret'] );
+		$has_json   = '' !== trim( (string) $settings['service_account_json'] );
 		$back_url   = $this->page_url( WPSUS_Settings::WIZARD_SLUG, array( 'step' => 1 ) );
 		?>
 		<div class="wpsus-wizard__head">
@@ -2151,7 +2157,10 @@ class WPSUS_Admin_UI {
 					<p class="wpsus-method-lead"><?php esc_html_e( 'Paste the full JSON key file. Share each target sheet with the client_email in the JSON (Editor access).', 'wp-sheets-universal-sync' ); ?></p>
 					<div class="wpsus-field">
 						<label for="wpsus-wiz-json"><?php esc_html_e( 'Service Account JSON key', 'wp-sheets-universal-sync' ); ?></label>
-						<textarea id="wpsus-wiz-json" class="code" rows="5" name="wpsus_settings[service_account_json]" autocomplete="off" spellcheck="false" placeholder='{"type":"service_account", ...}'><?php echo esc_textarea( (string) $settings['service_account_json'] ); ?></textarea>
+						<textarea id="wpsus-wiz-json" class="code" rows="5" name="wpsus_settings[service_account_json]" autocomplete="off" spellcheck="false" placeholder="<?php echo $has_json ? esc_attr__( 'A Service Account JSON is saved. Leave blank to keep it, or paste a new JSON to replace it.', 'wp-sheets-universal-sync' ) : esc_attr( '{"type":"service_account", ...}', 'wp-sheets-universal-sync' ); ?>"></textarea>
+						<?php if ( $has_json ) : ?>
+							<p class="description"><?php esc_html_e( 'The saved JSON key is hidden and not printed on this page.', 'wp-sheets-universal-sync' ); ?></p>
+						<?php endif; ?>
 					</div>
 				</div>
 			</div>

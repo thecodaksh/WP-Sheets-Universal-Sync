@@ -46,6 +46,17 @@ class WPSUS_System_Log {
 	 */
 	private static function add( $source, $provider, $title, $message ) {
 		try {
+			$source   = sanitize_key( (string) $source );
+			$provider = sanitize_key( (string) $provider );
+
+			// One system log row per IP, source, and provider per minute. Stops visitors and bots from flooding the log.
+			$ip           = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( (string) $_SERVER['REMOTE_ADDR'] ) ) : '';
+			$throttle_key = 'wpsus_syslog_t_' . md5( $source . '|' . $provider . '|' . $ip );
+			if ( false !== get_transient( $throttle_key ) ) {
+				return;
+			}
+			set_transient( $throttle_key, 1, 60 );
+
 			$message = trim( wp_strip_all_tags( (string) $message ) );
 			if ( '' === $message ) {
 				$message = __( 'Unknown error.', 'wp-sheets-universal-sync' );

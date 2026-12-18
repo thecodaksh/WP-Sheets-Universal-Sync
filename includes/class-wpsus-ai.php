@@ -57,6 +57,36 @@ class WPSUS_AI {
 	}
 
 	/**
+	 * Whether an AI endpoint URL is https and points to a public address.
+	 * Blocks loopback, private, link-local (cloud metadata), and reserved ranges.
+	 *
+	 * @param string $endpoint URL.
+	 * @return bool
+	 */
+	private static function is_allowed_endpoint( $endpoint ) {
+		$endpoint = trim( (string) $endpoint );
+		if ( '' === $endpoint || 'https' !== wp_parse_url( $endpoint, PHP_URL_SCHEME ) ) {
+			return false;
+		}
+		if ( ! wp_http_validate_url( $endpoint ) ) {
+			return false;
+		}
+		$host = strtolower( trim( (string) wp_parse_url( $endpoint, PHP_URL_HOST ), '.' ) );
+		if ( '' === $host ) {
+			return false;
+		}
+		$is_ip = (bool) filter_var( $host, FILTER_VALIDATE_IP );
+		$ip    = $is_ip ? $host : gethostbyname( $host );
+		if ( ! $is_ip && $ip === $host ) {
+			return false;
+		}
+		if ( ! filter_var( $ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE ) ) {
+			return false;
+		}
+		return 0 !== strpos( $ip, '169.254.' );
+	}
+
+	/**
 	 * Sanitize AI settings. A blank API key field keeps the saved key.
 	 *
 	 * @param mixed $input Raw input.
@@ -74,7 +104,7 @@ class WPSUS_AI {
 		if ( '' === $endpoint ) {
 			$endpoint = (string) $previous['endpoint'];
 		}
-		if ( 'https' !== wp_parse_url( $endpoint, PHP_URL_SCHEME ) || ! wp_http_validate_url( $endpoint ) ) {
+		if ( ! self::is_allowed_endpoint( $endpoint ) ) {
 			add_settings_error( self::OPTION, 'wpsus_ai_endpoint', __( 'AI endpoint must be a valid public https:// URL. The previous endpoint was kept.', 'wp-sheets-universal-sync' ) );
 			$endpoint = (string) $previous['endpoint'];
 		}
@@ -114,7 +144,7 @@ class WPSUS_AI {
 
 		$settings = self::get_settings();
 		$endpoint = esc_url_raw( (string) $settings['endpoint'] );
-		if ( 'https' !== wp_parse_url( $endpoint, PHP_URL_SCHEME ) || ! wp_http_validate_url( $endpoint ) ) {
+		if ( ! self::is_allowed_endpoint( $endpoint ) ) {
 			return new WP_Error( 'wpsus_ai_bad_endpoint', __( 'AI endpoint URL is not valid.', 'wp-sheets-universal-sync' ) );
 		}
 
@@ -147,12 +177,13 @@ class WPSUS_AI {
 			),
 		);
 
-		$response = wp_remote_post(
+		$response = wp_safe_remote_post(
 			$endpoint,
 			array(
-				'timeout'   => 15,
-				'sslverify' => true,
-				'headers'   => array(
+				'timeout'     => 15,
+				'sslverify'   => true,
+				'redirection' => 0,
+				'headers'     => array(
 					'Authorization' => 'Bearer ' . (string) $settings['api_key'],
 					'Content-Type'  => 'application/json; charset=utf-8',
 				),

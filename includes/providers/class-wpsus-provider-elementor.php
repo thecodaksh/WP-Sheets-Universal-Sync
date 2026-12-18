@@ -60,11 +60,8 @@ class WPSUS_Provider_Elementor extends WPSUS_Abstract_Provider {
 		foreach ( (array) $rows as $row ) {
 			$raw = $row->meta_value;
 			if ( is_string( $raw ) ) {
+				// Elementor stores JSON only. Do not unserialize PHP objects from post meta.
 				$data = json_decode( $raw, true );
-				if ( ! is_array( $data ) ) {
-					$maybe = maybe_unserialize( $raw );
-					$data  = is_string( $maybe ) ? json_decode( $maybe, true ) : $maybe;
-				}
 			} else {
 				$data = $raw;
 			}

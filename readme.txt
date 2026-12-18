@@ -4,7 +4,7 @@ Tags: google sheets, contact form 7, elementor, wpforms, gravity forms, ninja fo
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.4.8
+Stable tag: 1.4.9
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -69,6 +69,16 @@ Contact Form 7, Elementor Pro Forms, WPForms, Gravity Forms, and Ninja Forms.
 Yes. Add an OpenAI-compatible endpoint, model name, and API key in Settings > AI Summary. Then tick "Add AI Summary column" in a rule. AI is off by default.
 
 == Changelog ==
+
+= 1.4.9 =
+* Security: system log rows (form errors, mail errors, plugin errors) are throttled to one row per IP, source, and provider per minute. Visitors cannot flood the log.
+* Security: webhook mode adds a leading apostrophe to form values that start with =, +, -, @, tab, or carriage return. The Help page Apps Script now writes new rows as plain text, so form values cannot run as formulas in the sheet.
+* Security: the AI endpoint must be a public https:// URL. Loopback, private, link-local (cloud metadata), and reserved addresses are blocked. AI requests now use the WordPress safe HTTP helper and do not follow redirects.
+* Security: the saved Service Account JSON key is no longer printed in the Settings or wizard HTML. Leave the field blank to keep it. Use the new checkbox to remove it.
+* Security: the Elementor form picker reads JSON only and no longer unserializes PHP objects from post meta.
+* Security: the Google account email now comes from Google's userinfo endpoint with the new access token, not from an unverified token claim.
+* Log signing key can be set in wp-config.php with WPSUS_LOG_KEY, so the key stays outside the database.
+* Uninstall now also removes the new throttle transients.
 
 = 1.4.8 =
 * Security: logged-out test-row requests no longer run the test-row handler and no longer write security log rows.
