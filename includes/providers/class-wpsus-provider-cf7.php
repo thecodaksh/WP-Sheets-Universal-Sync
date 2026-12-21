@@ -65,6 +65,39 @@ class WPSUS_Provider_CF7 extends WPSUS_Abstract_Provider {
 	}
 
 	/**
+	 * List the fields of one Contact Form 7 form.
+	 *
+	 * @param string $form_id CF7 contact form post ID.
+	 * @return array<int,array{key:string,label:string}>
+	 */
+	public function get_form_fields( $form_id ) {
+		if ( ! class_exists( 'WPCF7_ContactForm' ) ) {
+			return array();
+		}
+		$form = WPCF7_ContactForm::get_instance( (int) $form_id );
+		if ( ! $form || ! method_exists( $form, 'scan_form_tags' ) ) {
+			return array();
+		}
+		$skip = array( 'submit', 'recaptcha', 'quiz', 'hidden' );
+		$rows = array();
+		foreach ( (array) $form->scan_form_tags() as $tag ) {
+			if ( ! is_object( $tag ) || empty( $tag->name ) ) {
+				continue;
+			}
+			$type = isset( $tag->type ) ? strtolower( (string) $tag->type ) : '';
+			if ( in_array( $type, $skip, true ) ) {
+				continue;
+			}
+			$name   = trim( (string) $tag->name );
+			$rows[] = array(
+				'key'   => $name,
+				'label' => $name,
+			);
+		}
+		return $this->clean_field_list( $rows );
+	}
+
+	/**
 	 * Register the CF7 hook.
 	 *
 	 * @param WPSUS_Form_Manager $manager Manager.

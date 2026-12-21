@@ -90,10 +90,12 @@ class WPSUS_Sync_Engine {
 	 */
 	private function sync_to_rule( array $rule, array $submission ) {
 		$spreadsheet_id = isset( $rule['spreadsheet_id'] ) ? trim( (string) $rule['spreadsheet_id'] ) : '';
-		$sheet_name     = isset( $rule['sheet_name'] ) ? trim( (string) $rule['sheet_name'] ) : '';
+		$sheet_pattern  = isset( $rule['sheet_name'] ) ? trim( (string) $rule['sheet_name'] ) : '';
+		$sheet_name     = $this->resolve_sheet_name( $sheet_pattern, $submission );
 		$provider       = isset( $submission['form_provider'] ) ? (string) $submission['form_provider'] : '';
 		$form_title     = isset( $submission['form_title'] ) ? (string) $submission['form_title'] : '';
 		$form_id        = isset( $submission['form_id'] ) ? (string) $submission['form_id'] : '';
+		$create_missing = ! empty( $rule['auto_create_tab'] );
 
 		try {
 			if ( '' === $spreadsheet_id || '' === $sheet_name ) {
@@ -114,10 +116,11 @@ class WPSUS_Sync_Engine {
 					$sheet_name,
 					$columns['headers'],
 					$columns['values'],
-					$extra
+					$extra,
+					$create_missing
 				);
 			} else {
-				$result = $this->sheets->append_row( $spreadsheet_id, $sheet_name, $columns['values'], $extra );
+				$result = $this->sheets->append_row( $spreadsheet_id, $sheet_name, $columns['values'], $extra, $create_missing );
 			}
 
 			if ( is_wp_error( $result ) ) {
@@ -148,6 +151,53 @@ class WPSUS_Sync_Engine {
 				)
 			);
 		}
+	}
+
+	/**
+	 * Resolve the tab name from the rule pattern.
+	 *
+	 * Supports {form_title} and {form_id}, for example "{form_title} ({form_id})"
+	 * becomes "admission-form (2faaceed)". Characters that Google does not allow in
+	 * a tab name (: \ / ? * [ ]) become a hyphen. The result is limited to 100 characters.
+	 *
+	 * @param string $pattern    Rule Sheet / Tab name pattern.
+	 * @param array  $submission Normalized submission.
+	 * @return string
+	 */
+	private function resolve_sheet_name( $pattern, array $submission ) {
+		$pattern = trim( (string) $pattern );
+		if ( '' === $pattern || false === stripos( $pattern, '{' ) ) {
+			return $pattern;
+		}
+
+		$form_title = isset( $submission['form_title'] ) ? trim( (string) $submission['form_title'] ) : '';
+		$form_id    = isset( $submission['form_id'] ) ? trim( (string) $submission['form_id'] ) : '';
+
+		$name = str_ireplace(
+			array( '{form_title}', '{form_id}' ),
+			array( $form_title, $form_id ),
+			$pattern
+		);
+
+		// Any other {placeholder} is not supported in a tab name.
+		$name = preg_replace( '/\{[a-z_]+\}/i', '', $name );
+
+		// Google does not allow these characters in tab names.
+		$name = str_replace( array( ':', '\\', '/', '?', '*', '[', ']' ), '-', (string) $name );
+		$name = trim( preg_replace( '/\s+/', ' ', (string) $name ) );
+
+		if ( function_exists( 'mb_substr' ) ) {
+			$name = mb_substr( $name, 0, 100 );
+		} else {
+			$name = substr( $name, 0, 100 );
+		}
+		$name = trim( $name );
+
+		if ( '' === $name || ! preg_match( '/[\p{L}\p{N}]/u', $name ) ) {
+			$name = '' !== $form_id ? 'Form ' . $form_id : 'Form';
+		}
+
+		return $name;
 	}
 
 	/**
@@ -194,9 +244,17 @@ class WPSUS_Sync_Engine {
 		}
 
 		// No mapping configured: send every field in its own column.
+		// Use the form field label as the header when the provider gives one.
 		if ( 0 === $added ) {
+			$labels = isset( $submission['field_labels'] ) && is_array( $submission['field_labels'] ) ? $submission['field_labels'] : array();
 			foreach ( $fields as $key => $value ) {
-				$headers[] = trim( (string) $key );
+				$key    = trim( (string) $key );
+				$header = isset( $labels[ $key ] ) && '' !== trim( (string) $labels[ $key ] ) ? trim( (string) $labels[ $key ] ) : $key;
+				// Two fields can share a label. Keep the second one separate.
+				if ( in_array( $header, $headers, true ) ) {
+					$header = $header . ' (' . $key . ')';
+				}
+				$headers[] = $header;
 				$values[]  = (string) $value;
 			}
 		}

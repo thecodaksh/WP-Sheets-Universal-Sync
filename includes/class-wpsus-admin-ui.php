@@ -51,6 +51,7 @@ class WPSUS_Admin_UI {
 		add_action( 'admin_init', array( $this, 'handle_relaunch' ) );
 		add_action( 'admin_init', array( $this, 'maybe_redirect_to_wizard' ), 30 );
 		add_action( 'wp_ajax_wpsus_get_forms', array( $this, 'ajax_get_forms' ) );
+		add_action( 'wp_ajax_wpsus_get_fields', array( $this, 'ajax_get_fields' ) );
 	}
 
 	/* ---------------------------------------------------------------------
@@ -138,6 +139,11 @@ class WPSUS_Admin_UI {
 					'noData'       => __( 'This tab has no data yet.', 'wp-sheets-universal-sync' ),
 					'confirmClearSheet' => __( 'Clear the data in this sheet? This cannot be undone.', 'wp-sheets-universal-sync' ),
 					'dataError'    => __( 'Sheet data action failed. See the error above.', 'wp-sheets-universal-sync' ),
+					'pickProvider' => __( 'Select a form plugin and form first', 'wp-sheets-universal-sync' ),
+					'loadingFields' => __( 'Loading form fields…', 'wp-sheets-universal-sync' ),
+					'selectField'  => __( '— Select form field —', 'wp-sheets-universal-sync' ),
+					'noFields'     => __( 'No fields found for this form. Pick another form.', 'wp-sheets-universal-sync' ),
+					'savedField'   => __( 'Saved field', 'wp-sheets-universal-sync' ),
 				),
 			)
 		);
@@ -494,6 +500,81 @@ class WPSUS_Admin_UI {
 		}
 
 		wp_send_json_success( array( 'forms' => $clean ) );
+	}
+
+	/**
+	 * AJAX: list the fields of one form (or all forms) for the mapping field picker.
+	 *
+	 * @return void
+	 */
+	public function ajax_get_fields() {
+		if ( ! check_ajax_referer( 'wpsus_admin_nonce', 'nonce', false ) ) {
+			wp_send_json_error( array( 'message' => __( 'Security check failed. Reload the page and try again.', 'wp-sheets-universal-sync' ) ), 403 );
+		}
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Permission denied.', 'wp-sheets-universal-sync' ) ), 403 );
+		}
+
+		$slug      = isset( $_POST['provider'] ) ? sanitize_key( wp_unslash( $_POST['provider'] ) ) : '';
+		$raw_ids   = isset( $_POST['form_id'] ) ? sanitize_text_field( wp_unslash( $_POST['form_id'] ) ) : '';
+		$providers = $this->manager->get_providers();
+		if ( '' === $slug || ! isset( $providers[ $slug ] ) ) {
+			wp_send_json_error( array( 'message' => __( 'Unknown form provider.', 'wp-sheets-universal-sync' ) ) );
+		}
+
+		$provider = $providers[ $slug ];
+		if ( ! method_exists( $provider, 'get_form_fields' ) ) {
+			wp_send_json_success( array( 'fields' => array() ) );
+		}
+
+		$ids = array_values(
+			array_filter(
+				array_map( 'trim', explode( ',', $raw_ids ) ),
+				static function ( $id ) {
+					return '' !== $id && '*' !== $id;
+				}
+			)
+		);
+
+		if ( empty( $ids ) ) {
+			// "*" or empty: collect the fields of every form, up to 50 forms.
+			try {
+				$forms = $provider->get_forms();
+			} catch ( Throwable $e ) {
+				$forms = array();
+			}
+			foreach ( array_slice( (array) $forms, 0, 50 ) as $form ) {
+				if ( is_array( $form ) && ! empty( $form['id'] ) ) {
+					$ids[] = (string) $form['id'];
+				}
+			}
+		}
+
+		$fields = array();
+		$seen   = array();
+		foreach ( array_slice( $ids, 0, 50 ) as $id ) {
+			try {
+				$list = $provider->get_form_fields( (string) $id );
+			} catch ( Throwable $e ) {
+				$list = array();
+			}
+			foreach ( (array) $list as $field ) {
+				if ( ! is_array( $field ) || empty( $field['key'] ) ) {
+					continue;
+				}
+				$key = (string) $field['key'];
+				if ( isset( $seen[ $key ] ) ) {
+					continue;
+				}
+				$seen[ $key ] = true;
+				$fields[]     = array(
+					'key'   => $key,
+					'label' => isset( $field['label'] ) && '' !== (string) $field['label'] ? (string) $field['label'] : $key,
+				);
+			}
+		}
+
+		wp_send_json_success( array( 'fields' => $fields ) );
 	}
 
 	/**
@@ -1243,13 +1324,18 @@ class WPSUS_Admin_UI {
 				<label>
 					<span><?php esc_html_e( 'Sheet / Tab name', 'wp-sheets-universal-sync' ); ?></span>
 					<input type="text" name="<?php echo esc_attr( $base_name ); ?>[sheet_name]" value="<?php echo esc_attr( $sheet ); ?>" placeholder="Sheet1" />
+					<small class="description"><?php esc_html_e( 'Use {form_title} and {form_id} to make one tab for each form. For example: {form_title} ({form_id}) gives admission-form (2faaceed).', 'wp-sheets-universal-sync' ); ?></small>
 				</label>
 			</div>
 
 			<div class="wpsus-checkboxes">
 				<label>
 					<input type="checkbox" name="<?php echo esc_attr( $base_name ); ?>[auto_map]" value="1" <?php checked( ! isset( $rule['auto_map'] ) || ! empty( $rule['auto_map'] ) ); ?> />
-					<?php esc_html_e( 'Automatic field mapping (create headers in the sheet and match values by column header)', 'wp-sheets-universal-sync' ); ?>
+					<?php esc_html_e( 'Automatic field mapping (create headers in the sheet from the form field labels and match values by column header)', 'wp-sheets-universal-sync' ); ?>
+				</label>
+				<label>
+					<input type="checkbox" name="<?php echo esc_attr( $base_name ); ?>[auto_create_tab]" value="1" <?php checked( ! empty( $rule['auto_create_tab'] ) ); ?> />
+					<?php esc_html_e( 'Create a new tab for each form when the tab is missing (uses {form_title} and {form_id} in the tab name)', 'wp-sheets-universal-sync' ); ?>
 				</label>
 				<label>
 					<input type="checkbox" name="<?php echo esc_attr( $base_name ); ?>[include_timestamp]" value="1" <?php checked( ! empty( $rule['include_timestamp'] ) ); ?> />
@@ -1270,8 +1356,8 @@ class WPSUS_Admin_UI {
 			</div>
 
 			<div class="wpsus-mapping">
-				<div class="wpsus-mapping__title"><?php esc_html_e( 'Field Mapping (Form Field Key → Google Sheet Column Header)', 'wp-sheets-universal-sync' ); ?></div>
-				<p class="description"><?php esc_html_e( 'The target text is the column header in the sheet. Leave the mapping empty to use every form field key as its own column header.', 'wp-sheets-universal-sync' ); ?></p>
+				<div class="wpsus-mapping__title"><?php esc_html_e( 'Field Mapping (Form Field → Google Sheet Column Header)', 'wp-sheets-universal-sync' ); ?></div>
+				<p class="description"><?php esc_html_e( 'Pick a form field from the list. The column header fills in with the field label. You can edit the header text. Leave the mapping empty to use every form field label as its own column header.', 'wp-sheets-universal-sync' ); ?></p>
 				<div class="wpsus-mapping-rows" data-next-map="<?php echo esc_attr( (string) $next_map ); ?>">
 					<?php
 					if ( empty( $mapping ) ) {
@@ -1299,12 +1385,19 @@ class WPSUS_Admin_UI {
 	 * @return void
 	 */
 	private function render_map_row( $rule_index, $map_index, $source, $target ) {
-		$name = 'wpsus_rules[rules][' . $rule_index . '][mapping][' . $map_index . ']';
+		$name   = 'wpsus_rules[rules][' . $rule_index . '][mapping][' . $map_index . ']';
+		$source = (string) $source;
+		$target = (string) $target;
 		?>
 		<div class="wpsus-map-row">
-			<input type="text" name="<?php echo esc_attr( $name ); ?>[source]" value="<?php echo esc_attr( (string) $source ); ?>" placeholder="your-name" aria-label="<?php esc_attr_e( 'Form field key', 'wp-sheets-universal-sync' ); ?>" />
+			<select class="wpsus-map-source" name="<?php echo esc_attr( $name ); ?>[source]" aria-label="<?php esc_attr_e( 'Form field', 'wp-sheets-universal-sync' ); ?>">
+				<option value=""><?php esc_html_e( '— Select form field —', 'wp-sheets-universal-sync' ); ?></option>
+				<?php if ( '' !== $source ) : ?>
+					<option value="<?php echo esc_attr( $source ); ?>" data-label="<?php echo esc_attr( $target ); ?>" selected><?php echo esc_html( $source ); ?></option>
+				<?php endif; ?>
+			</select>
 			<span class="wpsus-arrow" aria-hidden="true">&rarr;</span>
-			<input type="text" name="<?php echo esc_attr( $name ); ?>[target]" value="<?php echo esc_attr( (string) $target ); ?>" placeholder="Name" aria-label="<?php esc_attr_e( 'Column header', 'wp-sheets-universal-sync' ); ?>" />
+			<input type="text" class="wpsus-map-target" name="<?php echo esc_attr( $name ); ?>[target]" value="<?php echo esc_attr( $target ); ?>" placeholder="Name of Student" aria-label="<?php esc_attr_e( 'Column header', 'wp-sheets-universal-sync' ); ?>" />
 			<button type="button" class="wpsus-remove-map" aria-label="<?php esc_attr_e( 'Remove mapping row', 'wp-sheets-universal-sync' ); ?>">&times;</button>
 		</div>
 		<?php
@@ -1762,10 +1855,55 @@ class WPSUS_Admin_UI {
 		$labels = WPSUS_Sync_Log::get_source_labels();
 		$filter = isset( $_GET['source'] ) ? sanitize_key( wp_unslash( $_GET['source'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display filter only.
 		$filter = isset( $labels[ $filter ] ) ? $filter : '';
-		$logs   = WPSUS_Sync_Log::get_logs( 200, $filter );
-		$counts = WPSUS_Sync_Log::count_by_source();
-		$notice = isset( $_GET['wpsus_notice'] ) ? sanitize_key( wp_unslash( $_GET['wpsus_notice'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display only.
-		$base   = $this->page_url( WPSUS_Settings::LOGS_SLUG );
+		$status = isset( $_GET['status'] ) ? sanitize_key( wp_unslash( $_GET['status'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display filter only.
+		$status = in_array( $status, array( 'success', 'failed' ), true ) ? $status : '';
+		$search = isset( $_GET['s'] ) ? trim( sanitize_text_field( wp_unslash( $_GET['s'] ) ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display filter only.
+		if ( function_exists( 'mb_substr' ) ) {
+			$search = mb_substr( $search, 0, 100 );
+		} else {
+			$search = substr( $search, 0, 100 );
+		}
+		$paged    = isset( $_GET['paged'] ) ? max( 1, absint( $_GET['paged'] ) ) : 1; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display filter only.
+		$per_page = 25;
+		$total    = WPSUS_Sync_Log::count_logs( $filter, $status, $search );
+		$pages    = max( 1, (int) ceil( $total / $per_page ) );
+		$paged    = min( $paged, $pages );
+		$offset   = ( $paged - 1 ) * $per_page;
+		$logs     = $total > 0 ? WPSUS_Sync_Log::get_logs( $per_page, $filter, $status, $search, $offset ) : array();
+		$counts   = WPSUS_Sync_Log::count_by_source();
+		$notice   = isset( $_GET['wpsus_notice'] ) ? sanitize_key( wp_unslash( $_GET['wpsus_notice'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display only.
+		$base     = $this->page_url( WPSUS_Settings::LOGS_SLUG );
+
+		$status_counts = array(
+			'all'     => WPSUS_Sync_Log::count_logs( $filter ),
+			'success' => WPSUS_Sync_Log::count_logs( $filter, 'success' ),
+			'failed'  => WPSUS_Sync_Log::count_logs( $filter, 'failed' ),
+		);
+
+		$active_args = array();
+		if ( '' !== $filter ) {
+			$active_args['source'] = $filter;
+		}
+		if ( '' !== $status ) {
+			$active_args['status'] = $status;
+		}
+		if ( '' !== $search ) {
+			$active_args['s'] = $search;
+		}
+		$has_filters = ! empty( $active_args );
+
+		$list_url = static function ( $overrides = array() ) use ( $base, $active_args ) {
+			$merged = array_merge( $active_args, $overrides );
+			foreach ( $merged as $key => $value ) {
+				if ( '' === $value || null === $value ) {
+					unset( $merged[ $key ] );
+				}
+			}
+			return add_query_arg( $merged, $base );
+		};
+
+		$shown_from = $total > 0 ? $offset + 1 : 0;
+		$shown_to   = min( $total, $offset + $per_page );
 		?>
 		<div class="wrap wpsus-app">
 			<?php $this->render_topbar( WPSUS_Settings::LOGS_SLUG ); ?>
@@ -1816,53 +1954,120 @@ class WPSUS_Admin_UI {
 				<?php endif; ?>
 			<?php endif; ?>
 
-			<div class="wpsus-log-toolbar">
-				<div class="wpsus-filters" role="navigation" aria-label="<?php esc_attr_e( 'Filter logs by source', 'wp-sheets-universal-sync' ); ?>">
-					<a class="wpsus-filter <?php echo '' === $filter ? 'is-active' : ''; ?>" href="<?php echo esc_url( $base ); ?>">
-						<?php esc_html_e( 'All', 'wp-sheets-universal-sync' ); ?>
-					</a>
-					<?php foreach ( $labels as $slug => $label ) : ?>
-						<a class="wpsus-filter <?php echo $filter === $slug ? 'is-active' : ''; ?>" href="<?php echo esc_url( add_query_arg( 'source', $slug, $base ) ); ?>">
-							<?php echo esc_html( $label ); ?>
-							<span class="wpsus-count"><?php echo esc_html( (string) ( isset( $counts[ $slug ] ) ? $counts[ $slug ] : 0 ) ); ?></span>
-						</a>
-					<?php endforeach; ?>
+			<div class="wpsus-card wpsus-card--flush wpsus-list-card">
+				<div class="wpsus-list-head">
+					<div>
+						<h2><?php esc_html_e( 'Log entries', 'wp-sheets-universal-sync' ); ?></h2>
+						<p><?php esc_html_e( 'Failed rows show the reason. Each row has a SHA-256 signature (HMAC) made with a secret site key. "Verify signatures" checks every saved row for changes.', 'wp-sheets-universal-sync' ); ?></p>
+					</div>
+					<div class="wpsus-list-actions">
+						<form method="post" action="">
+							<?php wp_nonce_field( 'wpsus_verify_logs', 'wpsus_verify_logs_nonce' ); ?>
+							<button type="submit" name="wpsus_verify_logs" value="1" class="wpsus-btn wpsus-btn--soft wpsus-btn--sm">
+								<?php $this->icon( 'shield' ); ?>
+								<span><?php esc_html_e( 'Verify signatures', 'wp-sheets-universal-sync' ); ?></span>
+							</button>
+						</form>
+						<form method="post" action="">
+							<?php wp_nonce_field( 'wpsus_clear_logs', 'wpsus_clear_logs_nonce' ); ?>
+							<button type="submit" name="wpsus_clear_logs" value="1" id="wpsus_clear_logs" class="wpsus-btn wpsus-btn--danger wpsus-btn--sm">
+								<?php esc_html_e( 'Clear Logs', 'wp-sheets-universal-sync' ); ?>
+							</button>
+						</form>
+					</div>
 				</div>
-				<form method="post" action="">
-					<?php wp_nonce_field( 'wpsus_verify_logs', 'wpsus_verify_logs_nonce' ); ?>
-					<button type="submit" name="wpsus_verify_logs" value="1" class="wpsus-btn wpsus-btn--soft">
-						<?php $this->icon( 'shield' ); ?>
-						<span><?php esc_html_e( 'Verify signatures', 'wp-sheets-universal-sync' ); ?></span>
-					</button>
-				</form>
-			</div>
 
-			<p class="wpsus-muted"><?php esc_html_e( 'The latest 200 log entries. Failed rows show the reason. Each row has a SHA-256 signature (HMAC) made with a secret site key. "Verify signatures" checks every saved row for changes.', 'wp-sheets-universal-sync' ); ?></p>
+				<div class="wpsus-list-filters">
+					<div class="wpsus-filters" role="navigation" aria-label="<?php esc_attr_e( 'Filter logs by source', 'wp-sheets-universal-sync' ); ?>">
+						<a class="wpsus-filter <?php echo '' === $filter ? 'is-active' : ''; ?>" href="<?php echo esc_url( $list_url( array( 'source' => '', 'paged' => '' ) ) ); ?>">
+							<?php esc_html_e( 'All', 'wp-sheets-universal-sync' ); ?>
+						</a>
+						<?php foreach ( $labels as $slug => $label ) : ?>
+							<a class="wpsus-filter <?php echo $filter === $slug ? 'is-active' : ''; ?>" href="<?php echo esc_url( $list_url( array( 'source' => $slug, 'paged' => '' ) ) ); ?>">
+								<?php echo esc_html( $label ); ?>
+								<span class="wpsus-count"><?php echo esc_html( (string) ( isset( $counts[ $slug ] ) ? $counts[ $slug ] : 0 ) ); ?></span>
+							</a>
+						<?php endforeach; ?>
+					</div>
 
-			<div class="wpsus-card wpsus-card--flush">
-				<div class="wpsus-table-wrap">
-					<table class="wpsus-table wpsus-logs-table">
-						<thead>
-							<tr>
-								<th><?php esc_html_e( 'Time (site)', 'wp-sheets-universal-sync' ); ?></th>
-								<th><?php esc_html_e( 'Source', 'wp-sheets-universal-sync' ); ?></th>
-								<th><?php esc_html_e( 'Status', 'wp-sheets-universal-sync' ); ?></th>
-								<th><?php esc_html_e( 'Provider', 'wp-sheets-universal-sync' ); ?></th>
-								<th><?php esc_html_e( 'Form / Event', 'wp-sheets-universal-sync' ); ?></th>
-								<th><?php esc_html_e( 'Sheet', 'wp-sheets-universal-sync' ); ?></th>
-								<th><?php esc_html_e( 'Message', 'wp-sheets-universal-sync' ); ?></th>
-								<th><?php esc_html_e( 'Signature', 'wp-sheets-universal-sync' ); ?></th>
-							</tr>
-						</thead>
-						<tbody>
-							<?php if ( empty( $logs ) ) : ?>
-								<tr><td colspan="8"><?php esc_html_e( 'No log entries for this source yet.', 'wp-sheets-universal-sync' ); ?></td></tr>
-							<?php else : ?>
+					<div class="wpsus-list-filters__row">
+						<div class="wpsus-status-tabs" role="navigation" aria-label="<?php esc_attr_e( 'Filter logs by status', 'wp-sheets-universal-sync' ); ?>">
+							<a class="wpsus-status-tab <?php echo '' === $status ? 'is-active' : ''; ?>" href="<?php echo esc_url( $list_url( array( 'status' => '', 'paged' => '' ) ) ); ?>">
+								<?php esc_html_e( 'All statuses', 'wp-sheets-universal-sync' ); ?>
+								<span class="wpsus-count"><?php echo esc_html( (string) $status_counts['all'] ); ?></span>
+							</a>
+							<a class="wpsus-status-tab wpsus-status-tab--success <?php echo 'success' === $status ? 'is-active' : ''; ?>" href="<?php echo esc_url( $list_url( array( 'status' => 'success', 'paged' => '' ) ) ); ?>">
+								<?php esc_html_e( 'Success', 'wp-sheets-universal-sync' ); ?>
+								<span class="wpsus-count"><?php echo esc_html( (string) $status_counts['success'] ); ?></span>
+							</a>
+							<a class="wpsus-status-tab wpsus-status-tab--failed <?php echo 'failed' === $status ? 'is-active' : ''; ?>" href="<?php echo esc_url( $list_url( array( 'status' => 'failed', 'paged' => '' ) ) ); ?>">
+								<?php esc_html_e( 'Failed', 'wp-sheets-universal-sync' ); ?>
+								<span class="wpsus-count"><?php echo esc_html( (string) $status_counts['failed'] ); ?></span>
+							</a>
+						</div>
+
+						<form class="wpsus-log-search" method="get" action="<?php echo esc_url( admin_url( 'admin.php' ) ); ?>" role="search">
+							<input type="hidden" name="page" value="<?php echo esc_attr( WPSUS_Settings::LOGS_SLUG ); ?>" />
+							<?php if ( '' !== $filter ) : ?>
+								<input type="hidden" name="source" value="<?php echo esc_attr( $filter ); ?>" />
+							<?php endif; ?>
+							<?php if ( '' !== $status ) : ?>
+								<input type="hidden" name="status" value="<?php echo esc_attr( $status ); ?>" />
+							<?php endif; ?>
+							<label class="screen-reader-text" for="wpsus-log-search-input"><?php esc_html_e( 'Search logs', 'wp-sheets-universal-sync' ); ?></label>
+							<input type="search" id="wpsus-log-search-input" name="s" value="<?php echo esc_attr( $search ); ?>" placeholder="<?php esc_attr_e( 'Search form, sheet, message…', 'wp-sheets-universal-sync' ); ?>" />
+							<button type="submit" class="wpsus-btn wpsus-btn--primary wpsus-btn--sm"><?php esc_html_e( 'Search', 'wp-sheets-universal-sync' ); ?></button>
+							<?php if ( $has_filters ) : ?>
+								<a class="wpsus-btn wpsus-btn--ghost wpsus-btn--sm" href="<?php echo esc_url( $base ); ?>"><?php esc_html_e( 'Reset', 'wp-sheets-universal-sync' ); ?></a>
+							<?php endif; ?>
+						</form>
+					</div>
+				</div>
+
+				<?php if ( empty( $logs ) ) : ?>
+					<div class="wpsus-empty-state">
+						<span class="wpsus-empty-state__icon"><?php $this->icon( 'activity' ); ?></span>
+						<strong><?php esc_html_e( 'No log entries found.', 'wp-sheets-universal-sync' ); ?></strong>
+						<span>
+							<?php
+							if ( $has_filters ) {
+								esc_html_e( 'No entry matches these filters. Change the filters or reset them.', 'wp-sheets-universal-sync' );
+							} else {
+								esc_html_e( 'Send a test row or submit a form to see entries here.', 'wp-sheets-universal-sync' );
+							}
+							?>
+						</span>
+						<?php if ( $has_filters ) : ?>
+							<a class="wpsus-btn wpsus-btn--ghost wpsus-btn--sm" href="<?php echo esc_url( $base ); ?>"><?php esc_html_e( 'Reset filters', 'wp-sheets-universal-sync' ); ?></a>
+						<?php endif; ?>
+					</div>
+				<?php else : ?>
+					<div class="wpsus-table-wrap wpsus-table-scroll">
+						<table class="wpsus-table wpsus-logs-table">
+							<thead>
+								<tr>
+									<th><?php esc_html_e( 'Time (site)', 'wp-sheets-universal-sync' ); ?></th>
+									<th><?php esc_html_e( 'Source', 'wp-sheets-universal-sync' ); ?></th>
+									<th><?php esc_html_e( 'Status', 'wp-sheets-universal-sync' ); ?></th>
+									<th class="wpsus-col-provider"><?php esc_html_e( 'Provider', 'wp-sheets-universal-sync' ); ?></th>
+									<th><?php esc_html_e( 'Form / Event', 'wp-sheets-universal-sync' ); ?></th>
+									<th><?php esc_html_e( 'Sheet', 'wp-sheets-universal-sync' ); ?></th>
+									<th><?php esc_html_e( 'Message', 'wp-sheets-universal-sync' ); ?></th>
+									<th class="wpsus-col-sig"><?php esc_html_e( 'Signature', 'wp-sheets-universal-sync' ); ?></th>
+								</tr>
+							</thead>
+							<tbody>
 								<?php foreach ( $logs as $log ) : ?>
 									<?php
 									$log_source = isset( $log->source ) ? (string) $log->source : 'sheets';
 									$log_hash   = isset( $log->hash ) ? (string) $log->hash : '';
 									$log_msg    = isset( $log->message ) ? (string) $log->message : '';
+									$provider   = $this->provider_label( isset( $log->form_provider ) ? (string) $log->form_provider : '' );
+									$sheet_name = isset( $log->sheet_name ) ? (string) $log->sheet_name : '';
+									$sheet_id   = isset( $log->spreadsheet_id ) ? (string) $log->spreadsheet_id : '';
+									$msg_len    = function_exists( 'mb_strlen' ) ? mb_strlen( $log_msg ) : strlen( $log_msg );
+									$is_long    = $msg_len > 160;
+									$msg_short  = function_exists( 'mb_strimwidth' ) ? mb_strimwidth( $log_msg, 0, 160, '…' ) : substr( $log_msg, 0, 159 ) . '…';
 									?>
 									<tr>
 										<td class="wpsus-nowrap"><?php echo esc_html( get_date_from_gmt( (string) $log->created_at, 'Y-m-d H:i:s' ) ); ?></td>
@@ -1876,25 +2081,46 @@ class WPSUS_Admin_UI {
 												<?php echo esc_html( 'success' === $log->status ? __( 'Success', 'wp-sheets-universal-sync' ) : __( 'Failed', 'wp-sheets-universal-sync' ) ); ?>
 											</span>
 										</td>
-										<td><?php echo esc_html( (string) $log->form_provider ); ?></td>
+										<td class="wpsus-col-provider wpsus-nowrap">
+											<?php if ( '' !== $provider ) : ?>
+												<?php echo esc_html( $provider ); ?>
+											<?php else : ?>
+												<span class="wpsus-muted">—</span>
+											<?php endif; ?>
+										</td>
 										<td>
 											<?php
 											echo esc_html( (string) $log->form_title );
 											if ( '' !== (string) $log->form_id ) {
-												echo ' (#' . esc_html( (string) $log->form_id ) . ')';
+												echo ' <span class="wpsus-muted">(#' . esc_html( (string) $log->form_id ) . ')</span>';
 											}
 											?>
 										</td>
 										<td>
-											<?php
-											echo esc_html( (string) $log->sheet_name );
-											if ( '' !== (string) $log->spreadsheet_id ) {
-												echo '<br /><code>' . esc_html( (string) $log->spreadsheet_id ) . '</code>';
-											}
-											?>
+											<div class="wpsus-sheet-cell">
+												<?php if ( '' !== $sheet_name ) : ?>
+													<strong><?php echo esc_html( $sheet_name ); ?></strong>
+												<?php else : ?>
+													<span class="wpsus-muted">—</span>
+												<?php endif; ?>
+												<?php if ( '' !== $sheet_id ) : ?>
+													<code class="wpsus-id-code" title="<?php echo esc_attr( $sheet_id ); ?>"><?php echo esc_html( $this->format_spreadsheet_id( $sheet_id ) ); ?></code>
+												<?php endif; ?>
+											</div>
 										</td>
-										<td class="wpsus-log-message"><?php echo nl2br( esc_html( $log_msg ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped with esc_html before nl2br. ?></td>
-										<td>
+										<td class="wpsus-log-message">
+											<?php if ( '' === $log_msg ) : ?>
+												<span class="wpsus-muted">—</span>
+											<?php elseif ( $is_long ) : ?>
+												<details class="wpsus-log-details">
+													<summary><?php echo esc_html( $msg_short ); ?></summary>
+													<div class="wpsus-log-full"><?php echo nl2br( esc_html( $log_msg ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped with esc_html before nl2br. ?></div>
+												</details>
+											<?php else : ?>
+												<?php echo nl2br( esc_html( $log_msg ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped with esc_html before nl2br. ?>
+											<?php endif; ?>
+										</td>
+										<td class="wpsus-col-sig">
 											<?php if ( '' !== $log_hash ) : ?>
 												<code class="wpsus-hash" title="<?php echo esc_attr( $log_hash ); ?>"><?php echo esc_html( substr( $log_hash, 0, 12 ) ); ?>…</code>
 											<?php else : ?>
@@ -1903,19 +2129,137 @@ class WPSUS_Admin_UI {
 										</td>
 									</tr>
 								<?php endforeach; ?>
-							<?php endif; ?>
-						</tbody>
-					</table>
-				</div>
-			</div>
+							</tbody>
+						</table>
+					</div>
 
-			<form method="post" action="" class="wpsus-clear-logs-form">
-				<?php wp_nonce_field( 'wpsus_clear_logs', 'wpsus_clear_logs_nonce' ); ?>
-				<button type="submit" name="wpsus_clear_logs" value="1" id="wpsus_clear_logs" class="wpsus-btn wpsus-btn--danger">
-					<?php esc_html_e( 'Clear Logs', 'wp-sheets-universal-sync' ); ?>
-				</button>
-			</form>
+					<div class="wpsus-list-foot">
+						<span class="wpsus-list-count">
+							<?php
+							echo esc_html(
+								sprintf(
+									/* translators: 1: first row number, 2: last row number, 3: total rows. */
+									__( 'Showing %1$d–%2$d of %3$d entries', 'wp-sheets-universal-sync' ),
+									$shown_from,
+									$shown_to,
+									$total
+								)
+							);
+							?>
+						</span>
+						<?php
+						$this->render_pagination(
+							$pages,
+							$paged,
+							static function ( $page_number ) use ( $list_url ) {
+								return $list_url( array( 'paged' => $page_number ) );
+							},
+							__( 'Log pages', 'wp-sheets-universal-sync' )
+						);
+						?>
+					</div>
+				<?php endif; ?>
+			</div>
 		</div>
+		<?php
+	}
+
+	/**
+	 * Human label for a form provider slug found in log rows.
+	 *
+	 * @param string $slug Provider slug.
+	 * @return string
+	 */
+	private function provider_label( $slug ) {
+		$slug = strtolower( trim( (string) $slug ) );
+		if ( '' === $slug ) {
+			return '';
+		}
+		$map = array(
+			'cf7'            => 'Contact Form 7',
+			'contact-form-7' => 'Contact Form 7',
+			'elementor'      => 'Elementor Pro',
+			'wpforms'        => 'WPForms',
+			'gravityforms'   => 'Gravity Forms',
+			'gravity'        => 'Gravity Forms',
+			'ninjaforms'     => 'Ninja Forms',
+			'test'           => 'Test',
+			'plugin'         => 'Plugin',
+			'wordpress'      => 'WordPress',
+			'google_sheets'  => 'Google Sheets',
+			'smtp'           => 'Email / SMTP',
+			'security'       => 'Security',
+		);
+		return isset( $map[ $slug ] ) ? $map[ $slug ] : $slug;
+	}
+
+	/**
+	 * Shorten a Google Spreadsheet ID for table cells. The full ID goes in the title.
+	 *
+	 * @param string $id Spreadsheet ID.
+	 * @return string
+	 */
+	private function format_spreadsheet_id( $id ) {
+		$id = (string) $id;
+		if ( strlen( $id ) <= 14 ) {
+			return $id;
+		}
+		return substr( $id, 0, 6 ) . '…' . substr( $id, -4 );
+	}
+
+	/**
+	 * Render numbered pagination links with Prev / Next buttons.
+	 *
+	 * @param int      $total_pages  Total pages.
+	 * @param int      $current      Current page number.
+	 * @param callable $url_callback Returns the URL of one page number.
+	 * @param string   $label        Accessible navigation label.
+	 * @return void
+	 */
+	private function render_pagination( $total_pages, $current, $url_callback, $label ) {
+		if ( $total_pages <= 1 ) {
+			return;
+		}
+
+		$items = array( 1, $total_pages );
+		for ( $i = max( 1, $current - 1 ); $i <= min( $total_pages, $current + 1 ); $i++ ) {
+			$items[] = $i;
+		}
+		$items = array_values( array_unique( $items ) );
+		sort( $items );
+		?>
+		<nav class="wpsus-pagination" aria-label="<?php echo esc_attr( $label ); ?>">
+			<?php if ( $current > 1 ) : ?>
+				<a class="wpsus-page-link" href="<?php echo esc_url( call_user_func( $url_callback, $current - 1 ) ); ?>"><?php esc_html_e( '← Prev', 'wp-sheets-universal-sync' ); ?></a>
+			<?php else : ?>
+				<span class="wpsus-page-link is-disabled" aria-disabled="true"><?php esc_html_e( '← Prev', 'wp-sheets-universal-sync' ); ?></span>
+			<?php endif; ?>
+			<?php
+			$previous = 0;
+			foreach ( $items as $number ) :
+				if ( $number - $previous > 1 ) :
+					?>
+					<span class="wpsus-page-dots" aria-hidden="true">…</span>
+					<?php
+				endif;
+				if ( $number === $current ) :
+					?>
+					<span class="wpsus-page-link is-active" aria-current="page"><?php echo esc_html( (string) $number ); ?></span>
+					<?php
+				else :
+					?>
+					<a class="wpsus-page-link" href="<?php echo esc_url( call_user_func( $url_callback, $number ) ); ?>" aria-label="<?php echo esc_attr( sprintf( /* translators: %d: page number. */ __( 'Page %d', 'wp-sheets-universal-sync' ), $number ) ); ?>"><?php echo esc_html( (string) $number ); ?></a>
+					<?php
+				endif;
+				$previous = $number;
+			endforeach;
+			?>
+			<?php if ( $current < $total_pages ) : ?>
+				<a class="wpsus-page-link" href="<?php echo esc_url( call_user_func( $url_callback, $current + 1 ) ); ?>"><?php esc_html_e( 'Next →', 'wp-sheets-universal-sync' ); ?></a>
+			<?php else : ?>
+				<span class="wpsus-page-link is-disabled" aria-disabled="true"><?php esc_html_e( 'Next →', 'wp-sheets-universal-sync' ); ?></span>
+			<?php endif; ?>
+		</nav>
 		<?php
 	}
 

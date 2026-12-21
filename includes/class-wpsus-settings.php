@@ -450,6 +450,7 @@ class WPSUS_Settings {
 				'sheet_name'          => $sheet_name,
 				'mapping'             => $mapping,
 				'auto_map'            => ! empty( $rule['auto_map'] ) ? 1 : 0,
+				'auto_create_tab'     => ! empty( $rule['auto_create_tab'] ) ? 1 : 0,
 				'include_timestamp'   => ! empty( $rule['include_timestamp'] ) ? 1 : 0,
 				'include_page_url'    => ! empty( $rule['include_page_url'] ) ? 1 : 0,
 				'include_form_source' => ! empty( $rule['include_form_source'] ) ? 1 : 0,

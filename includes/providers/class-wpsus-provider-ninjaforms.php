@@ -61,6 +61,37 @@ class WPSUS_Provider_NinjaForms extends WPSUS_Abstract_Provider {
 	}
 
 	/**
+	 * List the fields of one Ninja Forms form.
+	 *
+	 * @param string $form_id Ninja Forms form ID.
+	 * @return array<int,array{key:string,label:string}>
+	 */
+	public function get_form_fields( $form_id ) {
+		global $wpdb;
+		$table = $wpdb->prefix . 'nf3_fields';
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- small admin lookup.
+		if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) !== $table ) {
+			return array();
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from prefix.
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$table} WHERE form_id = %d ORDER BY id ASC LIMIT 300", (int) $form_id ) );
+		$skip = array( 'html', 'submit', 'divider', 'spacer', 'recaptcha', 'honeypot', 'note' );
+		$out  = array();
+		foreach ( (array) $rows as $row ) {
+			$type = isset( $row->type ) ? strtolower( (string) $row->type ) : '';
+			if ( in_array( $type, $skip, true ) || empty( $row->id ) ) {
+				continue;
+			}
+			$key = isset( $row->key ) && '' !== trim( (string) $row->key ) ? trim( (string) $row->key ) : 'field_' . (string) $row->id;
+			$out[] = array(
+				'key'   => $key,
+				'label' => isset( $row->label ) ? (string) $row->label : $key,
+			);
+		}
+		return $this->clean_field_list( $out );
+	}
+
+	/**
 	 * Register the Ninja Forms hook.
 	 *
 	 * @param WPSUS_Form_Manager $manager Manager.
@@ -84,6 +115,7 @@ class WPSUS_Provider_NinjaForms extends WPSUS_Abstract_Provider {
 
 					$skip_types = array( 'html', 'submit', 'divider', 'spacer', 'recaptcha', 'honeypot', 'note' );
 					$fields     = array();
+					$labels     = array();
 
 					if ( ! empty( $form_data['fields'] ) && is_array( $form_data['fields'] ) ) {
 						foreach ( $form_data['fields'] as $field ) {
@@ -113,6 +145,9 @@ class WPSUS_Provider_NinjaForms extends WPSUS_Abstract_Provider {
 							}
 
 							$fields[ $key ] = $value;
+							if ( ! empty( $field['label'] ) ) {
+								$labels[ $key ] = (string) $field['label'];
+							}
 						}
 					}
 
@@ -127,7 +162,7 @@ class WPSUS_Provider_NinjaForms extends WPSUS_Abstract_Provider {
 						$title = sprintf( __( 'Ninja Form #%s', 'wp-sheets-universal-sync' ), $form_id );
 					}
 
-					$manager->handle_submission( $this->get_slug(), $this->normalize( $form_id, $title, $fields ) );
+					$manager->handle_submission( $this->get_slug(), $this->normalize( $form_id, $title, $fields, '', $labels ) );
 				} catch ( Throwable $e ) {
 					// Never break the form submission for the visitor.
 					unset( $e );

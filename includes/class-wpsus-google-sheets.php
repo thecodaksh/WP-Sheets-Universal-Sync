@@ -63,14 +63,15 @@ class WPSUS_Google_Sheets {
 	 * @param string $sheet_name     Sheet tab name.
 	 * @param array  $values         Ordered row values.
 	 * @param array  $extra          Optional metadata (form_provider, form_title, form_id).
+	 * @param bool   $create_missing Create the tab when it does not exist (API modes).
 	 * @return true|WP_Error
 	 */
-	public function append_row( $spreadsheet_id, $sheet_name, array $values, array $extra = array() ) {
+	public function append_row( $spreadsheet_id, $sheet_name, array $values, array $extra = array(), $create_missing = false ) {
 		$settings = WPSUS_Settings::get_settings();
 		$mode     = isset( $settings['connection_mode'] ) ? $settings['connection_mode'] : 'webhook';
 
 		if ( 'service_account' === $mode || 'oauth' === $mode ) {
-			return $this->append_row_api( $spreadsheet_id, $sheet_name, $values );
+			return $this->append_row_api( $spreadsheet_id, $sheet_name, $values, (bool) $create_missing );
 		}
 
 		return $this->append_row_webhook( $spreadsheet_id, $sheet_name, $values, $extra );
@@ -88,9 +89,10 @@ class WPSUS_Google_Sheets {
 	 * @param array  $headers        Column headers, in order.
 	 * @param array  $values         Values that match the headers.
 	 * @param array  $extra          Optional metadata for webhook mode.
+	 * @param bool   $create_missing Create the tab when it does not exist (API modes).
 	 * @return true|WP_Error
 	 */
-	public function append_aligned_row( $spreadsheet_id, $sheet_name, array $headers, array $values, array $extra = array() ) {
+	public function append_aligned_row( $spreadsheet_id, $sheet_name, array $headers, array $values, array $extra = array(), $create_missing = false ) {
 		$settings = WPSUS_Settings::get_settings();
 		$mode     = isset( $settings['connection_mode'] ) ? $settings['connection_mode'] : 'webhook';
 
@@ -111,6 +113,13 @@ class WPSUS_Google_Sheets {
 
 		$headers = array_values( array_map( 'strval', $headers ) );
 		$values  = array_values( $values );
+
+		if ( $create_missing ) {
+			$ensured = $this->ensure_sheet( $spreadsheet_id, $sheet_name );
+			if ( is_wp_error( $ensured ) ) {
+				return $ensured;
+			}
+		}
 
 		$token = $this->get_access_token();
 		if ( is_wp_error( $token ) ) {
@@ -483,6 +492,82 @@ class WPSUS_Google_Sheets {
 			'sheet_name'      => $sheet_name,
 			'already_exists'  => false,
 		);
+	}
+
+	/**
+	 * Create a tab when it does not exist yet.
+	 *
+	 * Safe when the tab already exists. Safe when two requests try at the same time:
+	 * an "already exists" error from Google is treated as success.
+	 *
+	 * @param string $spreadsheet_id Spreadsheet ID.
+	 * @param string $sheet_name     Sheet tab name.
+	 * @return true|WP_Error
+	 */
+	private function ensure_sheet( $spreadsheet_id, $sheet_name ) {
+		$token = $this->get_access_token();
+		if ( is_wp_error( $token ) ) {
+			return $token;
+		}
+
+		$result = $this->ensure_sheet_step( $token, $spreadsheet_id, $sheet_name );
+
+		if ( is_wp_error( $result ) && 'wpsus_api_unauthorized' === $result->get_error_code() ) {
+			$token = $this->get_access_token( true );
+			if ( is_wp_error( $token ) ) {
+				return $token;
+			}
+			$result = $this->ensure_sheet_step( $token, $spreadsheet_id, $sheet_name );
+		}
+
+		return $result;
+	}
+
+	/**
+	 * Read the tab list and add the tab when it is missing.
+	 *
+	 * @param string $token          OAuth access token.
+	 * @param string $spreadsheet_id Spreadsheet ID.
+	 * @param string $sheet_name     Sheet tab name.
+	 * @return true|WP_Error
+	 */
+	private function ensure_sheet_step( $token, $spreadsheet_id, $sheet_name ) {
+		$base = 'https://sheets.googleapis.com/v4/spreadsheets/' . rawurlencode( $spreadsheet_id );
+		$info = $this->sheets_request( $token, 'GET', $base . '?fields=' . rawurlencode( 'sheets.properties.title' ) );
+		if ( is_wp_error( $info ) ) {
+			return $info;
+		}
+
+		$wanted = strtolower( trim( (string) $sheet_name ) );
+		if ( ! empty( $info['sheets'] ) && is_array( $info['sheets'] ) ) {
+			foreach ( $info['sheets'] as $sheet ) {
+				$title = isset( $sheet['properties']['title'] ) ? strtolower( trim( (string) $sheet['properties']['title'] ) ) : '';
+				if ( $title === $wanted ) {
+					return true;
+				}
+			}
+		}
+
+		$result = $this->sheets_request(
+			$token,
+			'POST',
+			$base . ':batchUpdate',
+			array(
+				'requests' => array(
+					array( 'addSheet' => array( 'properties' => array( 'title' => $sheet_name ) ) ),
+				),
+			)
+		);
+
+		if ( is_wp_error( $result ) ) {
+			// Another request may have created the same tab at the same time.
+			if ( false !== stripos( $result->get_error_message(), 'already exists' ) ) {
+				return true;
+			}
+			return $result;
+		}
+
+		return true;
 	}
 
 	/**
@@ -1094,9 +1179,10 @@ class WPSUS_Google_Sheets {
 	 * @param string $spreadsheet_id Spreadsheet ID.
 	 * @param string $sheet_name     Sheet tab name.
 	 * @param array  $values         Ordered row values.
+	 * @param bool   $create_missing Create the tab when it does not exist.
 	 * @return true|WP_Error
 	 */
-	private function append_row_api( $spreadsheet_id, $sheet_name, array $values ) {
+	private function append_row_api( $spreadsheet_id, $sheet_name, array $values, $create_missing = false ) {
 		$spreadsheet_id = trim( (string) $spreadsheet_id );
 		$sheet_name     = trim( (string) $sheet_name );
 
@@ -1106,6 +1192,13 @@ class WPSUS_Google_Sheets {
 
 		if ( ! preg_match( '/^[A-Za-z0-9_-]{10,200}$/', $spreadsheet_id ) ) {
 			return new WP_Error( 'wpsus_bad_spreadsheet_id', __( 'Spreadsheet ID format is not valid.', 'wp-sheets-universal-sync' ) );
+		}
+
+		if ( $create_missing ) {
+			$ensured = $this->ensure_sheet( $spreadsheet_id, $sheet_name );
+			if ( is_wp_error( $ensured ) ) {
+				return $ensured;
+			}
 		}
 
 		$token = $this->get_access_token();

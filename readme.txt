@@ -4,7 +4,7 @@ Tags: google sheets, contact form 7, elementor, wpforms, gravity forms, ninja fo
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.4.9
+Stable tag: 1.6.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -19,6 +19,7 @@ Unlike freemium connectors that lock basic features behind expensive upgrades, W
 **Key Features:**
 
 * Automatic Field Mapping: In Google Sheets API mode (OAuth or Service Account), the plugin adds form fields as column headers in row 1 of the sheet and puts each value under its header. Manual field mapping is also available.
+* Field Mapping Picker: In Sync Rules, pick the form and then pick each form field from a dropdown. The column header fills in with the form field label.
 * Create Spreadsheet & Sheet: Create a new Google Spreadsheet with its first tab, or add a new tab to an existing spreadsheet. The new spreadsheet goes to your Google Drive and needs the Google account (OAuth 2.0) connection. Adding a tab works with OAuth and Service Account. Webhook mode cannot create sheets.
 * Add / Edit / Delete / Reorder Columns: A "Sheet Columns" card on the Settings page loads row 1 (the headers) of a tab and lets you add, rename, delete, or move columns left and right. Works with the Google account (OAuth 2.0) or Service Account connection. Webhook mode cannot read or change columns.
 * View / Clear / Download: A "View / Clear / Download Sheet" card on the Settings page shows the first 500 rows of a tab, clears the data (optionally keeps row 1 headers), and downloads the data as a CSV file. Works with the Google account (OAuth 2.0) or Service Account connection. Webhook mode cannot read, clear, or download the sheet.
@@ -41,7 +42,7 @@ Unlike freemium connectors that lock basic features behind expensive upgrades, W
 * Sync Rules: add and map sync rules.
 * Settings: connection mode, test row panel, sheet tools (create, columns, view / clear / download), and optional AI settings.
 * Help: setup guides, test option help, field keys, and logs info.
-* Logs: signed logs with source filters and signature check.
+* Logs: signed logs with source and status filters, search, pages, and signature check.
 
 == Installation ==
 
@@ -69,6 +70,26 @@ Contact Form 7, Elementor Pro Forms, WPForms, Gravity Forms, and Ninja Forms.
 Yes. Add an OpenAI-compatible endpoint, model name, and API key in Settings > AI Summary. Then tick "Add AI Summary column" in a rule. AI is off by default.
 
 == Changelog ==
+
+= 1.6.0 =
+* Sync Logs: new status filter (All statuses / Success / Failed), search box, and numbered pages with 25 entries per page. Filters and search stay when you change page.
+* Sync Logs: the Sheet column now shows the tab name and a short Spreadsheet ID. Hover the ID to see the full value. Provider names are readable (for example Contact Form 7 instead of cf7).
+* Sync Logs: long messages show a short preview. Click the preview to see the full text. The table header stays visible while you scroll. "Verify signatures" and "Clear Logs" moved to the top of the list card.
+* Sync Logs: the empty list shows a clear message and a "Reset filters" button when filters hide all rows.
+* Tables: row hover, smoother scroll bars, and sticky headers in scrollable tables.
+* Sync Rules: option checkboxes are now cards in a grid, mapping rows align in columns, and the form picker has a taller, cleaner list.
+* Settings: Sheet Columns rows are numbered cards with clear Save, move, and Delete button styles. The Sheet data table has row hover and zebra rows.
+
+= 1.5.1 =
+* Sync Rules: the Field Mapping rows now use a field dropdown. It loads the fields of the selected form (provider and Form ID) for Contact Form 7, Elementor Pro Forms, WPForms, Gravity Forms, and Ninja Forms.
+* Sync Rules: picking a field fills the column header with the form field label (for example "Name of Student"). You can still edit the header text.
+* Automatic field mapping now writes the form field labels as sheet headers in row 1 when the form plugin gives labels. Forms without labels keep the field key.
+* Elementor Pro Forms, WPForms, Gravity Forms, and Ninja Forms submissions now carry their field labels for these headers.
+
+= 1.5.0 =
+* Sync Rules: the Sheet / Tab name now supports {form_title} and {form_id} placeholders. For example, {form_title} ({form_id}) makes a tab named admission-form (2faaceed) for each form.
+* Sync Rules: new "Create a new tab for each form when the tab is missing" checkbox. In OAuth and Service Account modes, the plugin creates the missing tab before it writes the header row and the form row. Characters that Google does not allow in tab names (: \ / ? * [ ]) become a hyphen. The tab name is limited to 100 characters.
+* Webhook mode: the Apps Script already creates a missing tab. It still writes no header row in webhook mode.
 
 = 1.4.9 =
 * Security: system log rows (form errors, mail errors, plugin errors) are throttled to one row per IP, source, and provider per minute. Visitors cannot flood the log.

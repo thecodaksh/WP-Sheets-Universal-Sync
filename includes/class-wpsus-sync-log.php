@@ -345,26 +345,98 @@ class WPSUS_Sync_Log {
 	}
 
 	/**
+	 * Build the WHERE clause and values for log list queries.
+	 *
+	 * @param string $source Optional source filter.
+	 * @param string $status Optional status filter: success or failed.
+	 * @param string $search Optional search text.
+	 * @return array{0:string,1:array}
+	 */
+	private static function filter_where( $source = '', $status = '', $search = '' ) {
+		global $wpdb;
+
+		$labels = self::get_source_labels();
+		$where  = array();
+		$values = array();
+
+		if ( '' !== $source && isset( $labels[ $source ] ) ) {
+			$where[]  = 'source = %s';
+			$values[] = $source;
+		}
+
+		if ( in_array( $status, array( 'success', 'failed' ), true ) ) {
+			$where[]  = 'status = %s';
+			$values[] = $status;
+		}
+
+		$search = trim( (string) $search );
+		if ( function_exists( 'mb_substr' ) ) {
+			$search = mb_substr( $search, 0, 100 );
+		} else {
+			$search = substr( $search, 0, 100 );
+		}
+		if ( '' !== $search ) {
+			$like = '%' . $wpdb->esc_like( $search ) . '%';
+			$or   = array();
+			foreach ( array( 'form_title', 'form_id', 'form_provider', 'sheet_name', 'spreadsheet_id', 'message' ) as $column ) {
+				$or[]     = "{$column} LIKE %s";
+				$values[] = $like;
+			}
+			$where[] = '(' . implode( ' OR ', $or ) . ')';
+		}
+
+		return array( $where ? ' WHERE ' . implode( ' AND ', $where ) : '', $values );
+	}
+
+	/**
 	 * Fetch latest log rows.
 	 *
 	 * @param int    $limit  Maximum rows.
 	 * @param string $source Optional source filter.
+	 * @param string $status Optional status filter: success or failed.
+	 * @param string $search Optional search text.
+	 * @param int    $offset Optional row offset.
 	 * @return array
 	 */
-	public static function get_logs( $limit = 200, $source = '' ) {
+	public static function get_logs( $limit = 200, $source = '', $status = '', $search = '', $offset = 0 ) {
 		global $wpdb;
 
-		$limit = max( 1, min( 1000, absint( $limit ) ) );
-		$table = self::table_name();
-		$labels = self::get_source_labels();
+		$limit  = max( 1, min( 1000, absint( $limit ) ) );
+		$offset = max( 0, absint( $offset ) );
+		$table  = self::table_name();
 
-		if ( '' !== $source && isset( $labels[ $source ] ) ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- custom table, limit is an integer.
-			return (array) $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$table} WHERE source = %s ORDER BY id DESC LIMIT %d", $source, $limit ) );
+		list( $where, $values ) = self::filter_where( $source, $status, $search );
+
+		$values[] = $limit;
+		$values[] = $offset;
+		$sql      = "SELECT * FROM {$table}{$where} ORDER BY id DESC LIMIT %d OFFSET %d";
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.NotPrepared -- custom table, values are prepared.
+		return (array) $wpdb->get_results( $wpdb->prepare( $sql, $values ) );
+	}
+
+	/**
+	 * Count log rows that match the filters.
+	 *
+	 * @param string $source Optional source filter.
+	 * @param string $status Optional status filter: success or failed.
+	 * @param string $search Optional search text.
+	 * @return int
+	 */
+	public static function count_logs( $source = '', $status = '', $search = '' ) {
+		global $wpdb;
+
+		$table = self::table_name();
+		list( $where, $values ) = self::filter_where( $source, $status, $search );
+
+		$sql = "SELECT COUNT(*) FROM {$table}{$where}";
+		if ( ! empty( $values ) ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.NotPrepared -- custom table, values are prepared.
+			$sql = $wpdb->prepare( $sql, $values );
 		}
 
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- custom table, limit is an integer.
-		return (array) $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$table} ORDER BY id DESC LIMIT %d", $limit ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.NotPrepared -- custom table count.
+		return (int) $wpdb->get_var( $sql );
 	}
 
 	/**

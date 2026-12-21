@@ -69,6 +69,7 @@
 		if (newPicker) {
 			fillFormPicker(newPicker);
 		}
+		fillFieldSelects(ruleEl);
 	}
 
 	function addMapRow(ruleEl) {
@@ -95,6 +96,7 @@
 			rows.appendChild(wrapper.firstElementChild);
 		}
 		rows.setAttribute('data-next-map', String(nextMap + 1));
+		fillFieldSelects(ruleEl);
 	}
 
 	/**
@@ -188,11 +190,126 @@
 			});
 	}
 
+	/**
+	 * Fill every field picker of one rule with the fields of the selected form(s).
+	 *
+	 * @param {HTMLElement} ruleEl Rule block.
+	 */
+	function fillFieldSelects(ruleEl) {
+		if (!ruleEl) {
+			return;
+		}
+		var selects = ruleEl.querySelectorAll('.wpsus-map-source');
+		if (!selects.length) {
+			return;
+		}
+		var i18n = (window.wpsusAdmin && window.wpsusAdmin.i18n) || {};
+		var providerSelect = ruleEl.querySelector('.wpsus-provider-select');
+		var formInput = ruleEl.querySelector('.wpsus-form-id-input');
+		var provider = providerSelect ? providerSelect.value : '';
+		var formId = formInput ? formInput.value.trim() : '';
+
+		function setOptions(fields, message) {
+			Array.prototype.forEach.call(selects, function (select) {
+				var current = select.value;
+				select.innerHTML = '';
+				select.appendChild(new Option(i18n.selectField || '— Select form field —', ''));
+				(fields || []).forEach(function (field) {
+					var option = new Option(
+						field.label && field.label !== field.key ? field.label + ' (' + field.key + ')' : field.key,
+						field.key
+					);
+					option.setAttribute('data-label', field.label || field.key);
+					select.appendChild(option);
+				});
+				if (current !== '') {
+					var found = false;
+					Array.prototype.forEach.call(select.options, function (option) {
+						if (option.value === current) {
+							found = true;
+						}
+					});
+					if (!found) {
+						var saved = new Option(current + ' (' + (i18n.savedField || 'Saved field') + ')', current);
+						saved.setAttribute('data-label', current);
+						select.appendChild(saved);
+					}
+					select.value = current;
+				}
+				if (message) {
+					var note = new Option(message, '');
+					note.disabled = true;
+					select.appendChild(note);
+				}
+				select.disabled = false;
+			});
+		}
+
+		if (!provider || !window.wpsusAdmin) {
+			setOptions([], i18n.pickProvider || 'Select a form plugin and form first');
+			return;
+		}
+
+		var seq = (parseInt(ruleEl.getAttribute('data-fields-seq') || '0', 10) || 0) + 1;
+		ruleEl.setAttribute('data-fields-seq', String(seq));
+		Array.prototype.forEach.call(selects, function (select) {
+			select.disabled = true;
+		});
+
+		var body = new FormData();
+		body.append('action', 'wpsus_get_fields');
+		body.append('nonce', window.wpsusAdmin.nonce);
+		body.append('provider', provider);
+		body.append('form_id', formId);
+
+		fetch(window.wpsusAdmin.ajaxUrl, {
+			method: 'POST',
+			credentials: 'same-origin',
+			body: body
+		})
+			.then(function (response) {
+				return response.json();
+			})
+			.then(function (json) {
+				if (ruleEl.getAttribute('data-fields-seq') !== String(seq)) {
+					return;
+				}
+				var fields = (json && json.success && json.data && json.data.fields) ? json.data.fields : [];
+				setOptions(fields, fields.length ? '' : (i18n.noFields || 'No fields found for this form. Pick another form.'));
+			})
+			.catch(function () {
+				if (ruleEl.getAttribute('data-fields-seq') !== String(seq)) {
+					return;
+				}
+				setOptions([], i18n.noFields || 'No fields found for this form. Pick another form.');
+			});
+	}
+
 	function initFormPickers() {
 		document.querySelectorAll('.wpsus-form-picker').forEach(function (picker) {
 			fillFormPicker(picker);
 		});
+		document.querySelectorAll('.wpsus-rule').forEach(function (ruleEl) {
+			fillFieldSelects(ruleEl);
+		});
 	}
+
+	var formIdTimers = new WeakMap();
+
+	document.addEventListener('input', function (event) {
+		var target = event.target;
+		if (!target || !target.classList || !target.classList.contains('wpsus-form-id-input')) {
+			return;
+		}
+		var ruleEl = target.closest('.wpsus-rule');
+		if (!ruleEl) {
+			return;
+		}
+		window.clearTimeout(formIdTimers.get(ruleEl));
+		formIdTimers.set(ruleEl, window.setTimeout(function () {
+			fillFieldSelects(ruleEl);
+		}, 600));
+	});
 
 	document.addEventListener('change', function (event) {
 		var target = event.target;
@@ -206,6 +323,30 @@
 			var picker = scope ? scope.querySelector('.wpsus-form-picker') : null;
 			if (picker) {
 				fillFormPicker(picker);
+			}
+			fillFieldSelects(target.closest('.wpsus-rule'));
+			return;
+		}
+
+		// Typed Form ID change: reload the mapping field pickers.
+		if (target.classList.contains('wpsus-form-id-input')) {
+			fillFieldSelects(target.closest('.wpsus-rule'));
+			return;
+		}
+
+		// Field picked in a mapping row: fill the column header with the field label.
+		if (target.classList.contains('wpsus-map-source')) {
+			var mapRow = target.closest('.wpsus-map-row');
+			var headerInput = mapRow ? mapRow.querySelector('.wpsus-map-target') : null;
+			if (!headerInput) {
+				return;
+			}
+			var pickedOption = target.options[target.selectedIndex];
+			var fieldLabel = pickedOption ? (pickedOption.getAttribute('data-label') || '') : '';
+			var autoLabel = headerInput.getAttribute('data-auto-label') || '';
+			if (headerInput.value.trim() === '' || headerInput.value === autoLabel) {
+				headerInput.value = fieldLabel;
+				headerInput.setAttribute('data-auto-label', fieldLabel);
 			}
 			return;
 		}
@@ -223,6 +364,7 @@
 		}).map(function (option) {
 			return option.value;
 		});
+		var ruleForFields = target.closest('.wpsus-rule');
 		if (picked.indexOf('*') !== -1) {
 			// "All forms" wins: clear the other picks.
 			Array.prototype.forEach.call(target.options, function (option) {
@@ -231,12 +373,14 @@
 				}
 			});
 			input.value = '*';
+			fillFieldSelects(ruleForFields);
 			return;
 		}
 		if (!picked.length) {
 			return;
 		}
 		input.value = picked.join(',');
+		fillFieldSelects(ruleForFields);
 	});
 
 	document.addEventListener('click', function (event) {
@@ -419,10 +563,10 @@
 			input.setAttribute('aria-label', 'Column header');
 			row.appendChild(input);
 
-			function addButton(label, cls, extra) {
+			function addButton(label, cls, variant, extra) {
 				var btn = document.createElement('button');
 				btn.type = 'button';
-				btn.className = 'wpsus-btn wpsus-btn--soft wpsus-btn--sm ' + cls;
+				btn.className = 'wpsus-btn wpsus-btn--' + (variant || 'soft') + ' wpsus-btn--sm ' + cls;
 				btn.textContent = label;
 				if (extra) {
 					Object.keys(extra).forEach(function (key) {
@@ -436,10 +580,10 @@
 				row.appendChild(btn);
 			}
 
-			addButton(i18n.saveColumn || 'Save', 'wpsus-col-save');
-			addButton(i18n.moveLeft || '← Left', 'wpsus-col-move', { 'data-direction': 'up', disabled: index === 0 });
-			addButton(i18n.moveRight || 'Right →', 'wpsus-col-move', { 'data-direction': 'down', disabled: index === headers.length - 1 });
-			addButton(i18n.deleteColumn || 'Delete', 'wpsus-col-delete');
+			addButton(i18n.saveColumn || 'Save', 'wpsus-col-save', 'soft');
+			addButton(i18n.moveLeft || '← Left', 'wpsus-col-move', 'ghost', { 'data-direction': 'up', disabled: index === 0 });
+			addButton(i18n.moveRight || 'Right →', 'wpsus-col-move', 'ghost', { 'data-direction': 'down', disabled: index === headers.length - 1 });
+			addButton(i18n.deleteColumn || 'Delete', 'wpsus-col-delete', 'danger');
 
 			list.appendChild(row);
 		});

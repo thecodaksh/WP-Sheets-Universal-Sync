@@ -65,6 +65,39 @@ class WPSUS_Provider_WPForms extends WPSUS_Abstract_Provider {
 	}
 
 	/**
+	 * List the fields of one WPForms form.
+	 *
+	 * @param string $form_id WPForms post ID.
+	 * @return array<int,array{key:string,label:string}>
+	 */
+	public function get_form_fields( $form_id ) {
+		$post = get_post( (int) $form_id );
+		if ( ! $post || 'wpforms' !== $post->post_type ) {
+			return array();
+		}
+		$data = json_decode( (string) $post->post_content, true );
+		if ( ! is_array( $data ) || empty( $data['fields'] ) || ! is_array( $data['fields'] ) ) {
+			return array();
+		}
+		$skip = array( 'divider', 'html', 'pagebreak', 'section', 'captcha', 'entry-preview' );
+		$rows = array();
+		foreach ( $data['fields'] as $field ) {
+			if ( ! is_array( $field ) || empty( $field['id'] ) ) {
+				continue;
+			}
+			$type = isset( $field['type'] ) ? strtolower( (string) $field['type'] ) : '';
+			if ( in_array( $type, $skip, true ) ) {
+				continue;
+			}
+			$rows[] = array(
+				'key'   => (string) $field['id'],
+				'label' => isset( $field['label'] ) ? (string) $field['label'] : (string) $field['id'],
+			);
+		}
+		return $this->clean_field_list( $rows );
+	}
+
+	/**
 	 * Register the WPForms hook.
 	 *
 	 * @param WPSUS_Form_Manager $manager Manager.
@@ -81,6 +114,8 @@ class WPSUS_Provider_WPForms extends WPSUS_Abstract_Provider {
 
 					$skip_types = array( 'divider', 'html', 'pagebreak', 'section', 'captcha', 'entry-preview' );
 					$clean      = array();
+					$labels     = array();
+					$config     = isset( $form_data['fields'] ) && is_array( $form_data['fields'] ) ? $form_data['fields'] : array();
 
 					foreach ( $fields as $field ) {
 						if ( ! is_array( $field ) ) {
@@ -101,6 +136,10 @@ class WPSUS_Provider_WPForms extends WPSUS_Abstract_Provider {
 
 						$value          = isset( $field['value'] ) ? $field['value'] : '';
 						$clean[ $name ] = $value;
+						$field_id       = isset( $field['id'] ) ? (string) $field['id'] : $name;
+						if ( isset( $config[ $field_id ]['label'] ) && '' !== (string) $config[ $field_id ]['label'] ) {
+							$labels[ $name ] = (string) $config[ $field_id ]['label'];
+						}
 					}
 
 					$form_id = isset( $form_data['id'] ) ? (string) $form_data['id'] : '';
@@ -109,7 +148,7 @@ class WPSUS_Provider_WPForms extends WPSUS_Abstract_Provider {
 						/* translators: %s: WPForms form ID. */
 						: sprintf( __( 'WPForms #%s', 'wp-sheets-universal-sync' ), $form_id );
 
-					$manager->handle_submission( $this->get_slug(), $this->normalize( $form_id, $title, $clean ) );
+					$manager->handle_submission( $this->get_slug(), $this->normalize( $form_id, $title, $clean, '', $labels ) );
 				} catch ( Throwable $e ) {
 					// Never break the form submission for the visitor.
 					unset( $e );

@@ -108,6 +108,111 @@ class WPSUS_Provider_Elementor extends WPSUS_Abstract_Provider {
 	}
 
 	/**
+	 * List the fields of one Elementor Pro form.
+	 *
+	 * @param string $form_id Form custom ID, or page ID when no custom ID is set.
+	 * @return array<int,array{key:string,label:string}>
+	 */
+	public function get_form_fields( $form_id ) {
+		global $wpdb;
+		$form_id = trim( (string) $form_id );
+		if ( '' === $form_id ) {
+			return array();
+		}
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- small admin lookup.
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key = %s AND meta_value LIKE %s LIMIT 300",
+				'_elementor_data',
+				'%widgetType%form%'
+			)
+		);
+
+		foreach ( (array) $rows as $row ) {
+			$raw  = $row->meta_value;
+			$data = is_string( $raw ) ? json_decode( $raw, true ) : $raw;
+			if ( ! is_array( $data ) ) {
+				continue;
+			}
+			$fields = $this->find_form_fields( $data, (int) $row->post_id, $form_id );
+			if ( null !== $fields ) {
+				return $fields;
+			}
+		}
+
+		return array();
+	}
+
+	/**
+	 * Find one form widget by ID and return its field list.
+	 *
+	 * @param array  $elements Element list.
+	 * @param int    $post_id  Page or template ID.
+	 * @param string $form_id  Form ID to find.
+	 * @return array<int,array{key:string,label:string}>|null
+	 */
+	private function find_form_fields( array $elements, $post_id, $form_id ) {
+		foreach ( $elements as $element ) {
+			if ( ! is_array( $element ) ) {
+				continue;
+			}
+			if ( isset( $element['widgetType'] ) && 'form' === $element['widgetType'] ) {
+				$settings = isset( $element['settings'] ) && is_array( $element['settings'] ) ? $element['settings'] : array();
+				$id       = ! empty( $settings['id'] ) ? (string) $settings['id'] : (string) $post_id;
+				if ( $id === $form_id ) {
+					return $this->extract_field_list( $settings );
+				}
+			}
+			if ( ! empty( $element['elements'] ) && is_array( $element['elements'] ) ) {
+				$found = $this->find_form_fields( $element['elements'], $post_id, $form_id );
+				if ( null !== $found ) {
+					return $found;
+				}
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Build a key => label list from one form widget settings.
+	 *
+	 * @param array $settings Widget settings.
+	 * @return array<int,array{key:string,label:string}>
+	 */
+	private function extract_field_list( array $settings ) {
+		$raw = isset( $settings['form_fields'] ) && is_array( $settings['form_fields'] ) ? $settings['form_fields'] : array();
+		if ( empty( $raw ) ) {
+			return array();
+		}
+		// Grouped name fields store their inputs under "field_options" or "fields".
+		$rows = array();
+		$skip = array( 'recaptcha', 'honeypot', 'hidden' );
+		foreach ( $raw as $item ) {
+			if ( ! is_array( $item ) ) {
+				continue;
+			}
+			$type = isset( $item['field_type'] ) ? strtolower( (string) $item['field_type'] ) : '';
+			if ( in_array( $type, $skip, true ) ) {
+				continue;
+			}
+			$key = isset( $item['custom_id'] ) ? trim( (string) $item['custom_id'] ) : '';
+			if ( '' === $key ) {
+				continue;
+			}
+			$label = isset( $item['field_label'] ) ? (string) $item['field_label'] : '';
+			if ( '' === trim( $label ) ) {
+				$label = isset( $item['placeholder'] ) && '' !== trim( (string) $item['placeholder'] ) ? (string) $item['placeholder'] : $key;
+			}
+			$rows[] = array(
+				'key'   => $key,
+				'label' => $label,
+			);
+		}
+		return $this->clean_field_list( $rows );
+	}
+
+	/**
 	 * Register the Elementor Pro Forms hook.
 	 *
 	 * @param WPSUS_Form_Manager $manager Manager.
@@ -128,6 +233,7 @@ class WPSUS_Provider_Elementor extends WPSUS_Abstract_Provider {
 					}
 
 					$fields = array();
+					$labels = array();
 					foreach ( $raw_fields as $field_id => $field ) {
 						if ( is_array( $field ) ) {
 							$value = isset( $field['value'] ) ? $field['value'] : ( isset( $field['raw_value'] ) ? $field['raw_value'] : '' );
@@ -135,6 +241,9 @@ class WPSUS_Provider_Elementor extends WPSUS_Abstract_Provider {
 								$value = (string) $value['url'];
 							}
 							$fields[ (string) $field_id ] = $value;
+							if ( ! empty( $field['title'] ) ) {
+								$labels[ (string) $field_id ] = (string) $field['title'];
+							}
 						} else {
 							$fields[ (string) $field_id ] = $field;
 						}
@@ -163,7 +272,7 @@ class WPSUS_Provider_Elementor extends WPSUS_Abstract_Provider {
 						$form_id = 'elementor';
 					}
 
-					$manager->handle_submission( $this->get_slug(), $this->normalize( $form_id, $title, $fields ) );
+					$manager->handle_submission( $this->get_slug(), $this->normalize( $form_id, $title, $fields, '', $labels ) );
 				} catch ( Throwable $e ) {
 					// Never break the form submission for the visitor.
 					unset( $e );

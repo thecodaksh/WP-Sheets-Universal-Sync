@@ -62,6 +62,35 @@ class WPSUS_Provider_GravityForms extends WPSUS_Abstract_Provider {
 	}
 
 	/**
+	 * List the fields of one Gravity Forms form.
+	 *
+	 * @param string $form_id Gravity Forms form ID.
+	 * @return array<int,array{key:string,label:string}>
+	 */
+	public function get_form_fields( $form_id ) {
+		if ( ! class_exists( 'GFAPI' ) || ! method_exists( 'GFAPI', 'get_form' ) ) {
+			return array();
+		}
+		$form = GFAPI::get_form( (int) $form_id );
+		if ( ! is_array( $form ) || empty( $form['fields'] ) || ! is_array( $form['fields'] ) ) {
+			return array();
+		}
+		$skip = array( 'html', 'section', 'page', 'captcha', 'spam' );
+		$rows = array();
+		foreach ( $form['fields'] as $field ) {
+			$type = isset( $field->type ) ? strtolower( (string) $field->type ) : '';
+			if ( in_array( $type, $skip, true ) || empty( $field->id ) ) {
+				continue;
+			}
+			$rows[] = array(
+				'key'   => (string) $field->id,
+				'label' => isset( $field->label ) ? (string) $field->label : (string) $field->id,
+			);
+		}
+		return $this->clean_field_list( $rows );
+	}
+
+	/**
 	 * Register the Gravity Forms hook.
 	 *
 	 * @param WPSUS_Form_Manager $manager Manager.
@@ -78,6 +107,7 @@ class WPSUS_Provider_GravityForms extends WPSUS_Abstract_Provider {
 
 					$skip_types = array( 'html', 'section', 'page', 'captcha', 'spam' );
 					$fields     = array();
+					$labels     = array();
 					$form_fields = isset( $form['fields'] ) && is_array( $form['fields'] ) ? $form['fields'] : array();
 
 					foreach ( $form_fields as $field ) {
@@ -108,6 +138,9 @@ class WPSUS_Provider_GravityForms extends WPSUS_Abstract_Provider {
 						}
 
 						$fields[ $field_id ] = $value;
+						if ( isset( $field->label ) && '' !== trim( (string) $field->label ) ) {
+							$labels[ $field_id ] = (string) $field->label;
+						}
 					}
 
 					$form_id = isset( $form['id'] ) ? (string) $form['id'] : '';
@@ -116,7 +149,7 @@ class WPSUS_Provider_GravityForms extends WPSUS_Abstract_Provider {
 						/* translators: %s: Gravity Forms form ID. */
 						: sprintf( __( 'Gravity Form #%s', 'wp-sheets-universal-sync' ), $form_id );
 
-					$manager->handle_submission( $this->get_slug(), $this->normalize( $form_id, $title, $fields ) );
+					$manager->handle_submission( $this->get_slug(), $this->normalize( $form_id, $title, $fields, '', $labels ) );
 				} catch ( Throwable $e ) {
 					// Never break the form submission for the visitor.
 					unset( $e );

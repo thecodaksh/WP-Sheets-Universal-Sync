@@ -28,4 +28,4 @@ Contributions, bug reports, and feature requests are welcome! Feel free to open 
 
 ## 📄 License
 
-Licensed under the GPLv2 or later. Free for personal and commercial projects.
+Licensed under the GPL-2.0-or-later (GPLv2 or later). Free for personal and commercial projects. See [LICENSE](LICENSE) for the full license text.

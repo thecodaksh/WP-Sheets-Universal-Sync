@@ -1,4 +1,4 @@
-/* WP Sheets Universal Sync admin UI — v1.3.1 */
+/* WP Sheets Universal Sync admin UI — v1.6.0 */
 
 .wpsus-app {
 	--wpsus-bg: #f4f6fb;
@@ -1113,7 +1113,8 @@
 	max-width: 320px;
 }
 
-.wpsus-map-row input {
+.wpsus-map-row input,
+.wpsus-map-row select {
 	flex: 1 1 140px;
 	min-width: 0;
 	max-width: 260px;
@@ -1657,7 +1658,8 @@
 		width: 100%;
 	}
 
-	.wpsus-map-row input {
+	.wpsus-map-row input,
+	.wpsus-map-row select {
 		max-width: none;
 	}
 
@@ -1983,4 +1985,558 @@ label .wpsus-form-picker[multiple] {
 
 label .wpsus-form-picker[multiple] option {
 	padding: 3px 4px;
+}
+
+/* ---------------------------------------------------------------- v1.6.0 list, table and form polish */
+
+.wpsus-app a:focus-visible,
+.wpsus-app button:focus-visible,
+.wpsus-app summary:focus-visible,
+.wpsus-app input:focus-visible,
+.wpsus-app select:focus-visible {
+	outline: 2px solid var(--wpsus-primary);
+	outline-offset: 2px;
+}
+
+/* Tables: row hover, smoother scroll bars, sticky headers in scroll boxes. */
+
+.wpsus-table tbody tr {
+	transition: background 0.12s ease;
+}
+
+.wpsus-table tbody tr:hover {
+	background: #f7f9ff;
+}
+
+.wpsus-table-wrap::-webkit-scrollbar,
+.wpsus-data-table::-webkit-scrollbar {
+	width: 10px;
+	height: 10px;
+}
+
+.wpsus-table-wrap::-webkit-scrollbar-thumb,
+.wpsus-data-table::-webkit-scrollbar-thumb {
+	background: #cbd5e1;
+	border-radius: 999px;
+	border: 2px solid transparent;
+	background-clip: content-box;
+}
+
+.wpsus-table-scroll {
+	max-height: 70vh;
+	overflow: auto;
+	-webkit-overflow-scrolling: touch;
+}
+
+.wpsus-table-scroll thead th {
+	position: sticky;
+	top: 0;
+	z-index: 2;
+}
+
+/* Logs list layout. */
+
+.wpsus-list-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 12px 16px;
+	padding: 18px 22px 14px;
+	border-bottom: 1px solid var(--wpsus-line-soft);
+}
+
+.wpsus-list-head h2 {
+	margin: 0 0 4px;
+}
+
+.wpsus-list-head p {
+	margin: 0;
+	max-width: 720px;
+	font-size: 12.5px;
+	color: var(--wpsus-muted);
+}
+
+.wpsus-list-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.wpsus-list-actions form {
+	margin: 0;
+}
+
+.wpsus-list-actions .wpsus-btn .wpsus-icon {
+	width: 15px;
+	height: 15px;
+}
+
+.wpsus-list-filters {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 14px 22px;
+	border-bottom: 1px solid var(--wpsus-line-soft);
+	background: #fbfcfe;
+}
+
+.wpsus-list-filters__row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px 14px;
+}
+
+.wpsus-status-tabs {
+	display: inline-flex;
+	flex-wrap: wrap;
+	gap: 4px;
+	padding: 4px;
+	border: 1px solid var(--wpsus-line);
+	border-radius: 12px;
+	background: var(--wpsus-surface);
+}
+
+.wpsus-status-tab {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 6px 12px;
+	border-radius: 8px;
+	color: #475569;
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 1.4;
+	text-decoration: none;
+	white-space: nowrap;
+}
+
+.wpsus-status-tab:hover {
+	background: var(--wpsus-line-soft);
+	color: var(--wpsus-ink);
+}
+
+.wpsus-status-tab.is-active {
+	background: var(--wpsus-primary);
+	color: #fff;
+}
+
+.wpsus-status-tab--success.is-active {
+	background: var(--wpsus-green);
+	color: #fff;
+}
+
+.wpsus-status-tab--failed.is-active {
+	background: var(--wpsus-red);
+	color: #fff;
+}
+
+.wpsus-status-tab.is-active .wpsus-count {
+	background: rgba(255, 255, 255, 0.25);
+}
+
+.wpsus-log-search {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	margin: 0;
+}
+
+.wpsus-log-search input[type="search"] {
+	width: 250px;
+	max-width: 100%;
+	min-height: 36px;
+	padding: 7px 12px;
+	border: 1px solid #d6dbe8;
+	border-radius: 10px;
+	background: #fff;
+	color: var(--wpsus-ink);
+	font-size: 13px;
+	line-height: 1.4;
+	box-shadow: none;
+}
+
+.wpsus-log-search input[type="search"]:focus {
+	border-color: var(--wpsus-primary);
+	box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.15);
+	outline: none;
+}
+
+.wpsus-sheet-cell {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 3px;
+	min-width: 110px;
+}
+
+.wpsus-sheet-cell strong {
+	font-weight: 600;
+	color: var(--wpsus-ink);
+	word-break: break-word;
+}
+
+.wpsus-id-code {
+	display: inline-block;
+	max-width: 150px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	padding: 1px 6px;
+	border-radius: 6px;
+	background: var(--wpsus-line-soft);
+	color: var(--wpsus-muted);
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 11px;
+	cursor: help;
+}
+
+.wpsus-log-details summary {
+	cursor: pointer;
+	color: var(--wpsus-text);
+	list-style: none;
+}
+
+.wpsus-log-details summary::-webkit-details-marker {
+	display: none;
+}
+
+.wpsus-log-details summary::after {
+	content: "\25BE";
+	margin-left: 4px;
+	color: var(--wpsus-muted);
+	font-size: 11px;
+}
+
+.wpsus-log-details[open] summary {
+	color: var(--wpsus-ink);
+	font-weight: 600;
+}
+
+.wpsus-log-details[open] summary::after {
+	content: "\25B4";
+}
+
+.wpsus-log-full {
+	margin-top: 6px;
+	padding: 8px 10px;
+	border-left: 3px solid var(--wpsus-line);
+	border-radius: 0 8px 8px 0;
+	background: #fbfcfe;
+	white-space: pre-wrap;
+}
+
+.wpsus-list-foot {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px 16px;
+	padding: 12px 22px;
+	border-top: 1px solid var(--wpsus-line-soft);
+	background: #fbfcfe;
+}
+
+.wpsus-list-count {
+	font-size: 12.5px;
+	color: var(--wpsus-muted);
+}
+
+.wpsus-pagination {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px;
+}
+
+.wpsus-page-link {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 34px;
+	height: 32px;
+	padding: 0 10px;
+	border: 1px solid #d9dfec;
+	border-radius: 9px;
+	background: var(--wpsus-surface);
+	color: var(--wpsus-ink);
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 1;
+	text-decoration: none;
+	white-space: nowrap;
+}
+
+.wpsus-page-link:hover {
+	border-color: var(--wpsus-primary);
+	color: var(--wpsus-primary);
+}
+
+.wpsus-page-link.is-active {
+	background: var(--wpsus-primary);
+	border-color: var(--wpsus-primary);
+	color: #fff;
+	box-shadow: 0 4px 10px rgba(79, 70, 229, 0.22);
+}
+
+.wpsus-page-link.is-disabled {
+	opacity: 0.45;
+	cursor: default;
+	background: var(--wpsus-bg);
+}
+
+.wpsus-page-dots {
+	padding: 0 4px;
+	color: var(--wpsus-muted);
+	font-weight: 700;
+}
+
+.wpsus-list-card .wpsus-empty-state {
+	padding: 44px 16px;
+}
+
+/* Rules: roomier option cards and a clean mapping grid. */
+
+.wpsus-checkboxes {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+	gap: 8px;
+	margin: 4px 0 16px;
+}
+
+.wpsus-checkboxes label {
+	display: flex;
+	align-items: flex-start;
+	gap: 9px;
+	padding: 9px 12px;
+	border: 1px solid var(--wpsus-line);
+	border-radius: 10px;
+	background: #fff;
+	color: var(--wpsus-text);
+	font-size: 12.5px;
+	line-height: 1.45;
+	cursor: pointer;
+	transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.wpsus-checkboxes label:hover {
+	border-color: #c7d2fe;
+	background: #fbfbff;
+}
+
+.wpsus-checkboxes input[type="checkbox"] {
+	margin: 2px 0 0;
+	flex: none;
+}
+
+.wpsus-map-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.15fr) auto;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 8px;
+}
+
+.wpsus-map-row input,
+.wpsus-map-row select {
+	width: 100%;
+	max-width: none;
+	min-width: 0;
+	flex: initial;
+}
+
+label .wpsus-form-picker {
+	min-height: 112px;
+	padding: 6px;
+	border: 1px solid #d6dbe8;
+	border-radius: 12px;
+	background: #fff;
+	box-shadow: none;
+}
+
+label .wpsus-form-picker option {
+	padding: 4px 6px;
+	border-radius: 6px;
+	line-height: 1.5;
+}
+
+label .wpsus-form-picker option:checked {
+	background: var(--wpsus-primary-soft) linear-gradient(0deg, var(--wpsus-primary-soft), var(--wpsus-primary-soft));
+	color: var(--wpsus-primary-dark);
+	font-weight: 600;
+}
+
+/* Settings: sheet columns as numbered cards and a cleaner sheet data table. */
+
+.wpsus-columns-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin: 14px 0 4px;
+	counter-reset: wpsus-col;
+}
+
+.wpsus-columns-list:empty {
+	display: none;
+}
+
+.wpsus-columns-list > p.description {
+	margin: 0;
+	padding: 10px 12px;
+	border: 1px dashed var(--wpsus-line);
+	border-radius: 10px;
+}
+
+.wpsus-columns-list .wpsus-col-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 0;
+	padding: 8px 10px;
+	border: 1px solid var(--wpsus-line);
+	border-radius: 12px;
+	background: #fbfcfe;
+	counter-increment: wpsus-col;
+	transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.wpsus-columns-list .wpsus-col-row:hover {
+	border-color: #c7d2fe;
+	box-shadow: var(--wpsus-shadow-sm);
+}
+
+.wpsus-columns-list .wpsus-col-row::before {
+	content: counter(wpsus-col);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	border-radius: 8px;
+	background: var(--wpsus-primary-soft);
+	color: var(--wpsus-primary);
+	font-size: 12px;
+	font-weight: 700;
+	flex: none;
+}
+
+.wpsus-columns-list .wpsus-col-row .wpsus-col-name {
+	flex: 1 1 200px;
+	max-width: 420px;
+}
+
+.wpsus-columns-list .wpsus-col-row .wpsus-btn {
+	padding: 5px 10px;
+	font-size: 11.5px;
+}
+
+.wpsus-data-table {
+	position: relative;
+	background: #fff;
+}
+
+.wpsus-data-table > p.description {
+	margin: 0;
+	padding: 14px 16px;
+}
+
+.wpsus-data-table tbody tr:nth-child(even) td {
+	background: #fafbfe;
+}
+
+.wpsus-data-table tbody tr:hover td {
+	background: #f5f8ff;
+}
+
+.wpsus-data-table th {
+	background: #f8fafc;
+}
+
+/* Responsive tweaks for list pages. */
+
+@media (max-width: 900px) {
+	.wpsus-col-provider,
+	.wpsus-col-sig {
+		display: none;
+	}
+
+	.wpsus-logs-table {
+		min-width: 680px;
+	}
+}
+
+@media (max-width: 782px) {
+	.wpsus-list-head,
+	.wpsus-list-filters,
+	.wpsus-list-foot {
+		padding-left: 14px;
+		padding-right: 14px;
+	}
+
+	.wpsus-list-actions {
+		width: 100%;
+	}
+
+	.wpsus-list-actions form {
+		flex: 1 1 auto;
+	}
+
+	.wpsus-list-actions .wpsus-btn {
+		width: 100%;
+	}
+
+	.wpsus-status-tabs {
+		width: 100%;
+	}
+
+	.wpsus-status-tab {
+		flex: 1 1 auto;
+		justify-content: center;
+	}
+
+	.wpsus-log-search {
+		width: 100%;
+	}
+
+	.wpsus-log-search input[type="search"] {
+		flex: 1 1 auto;
+		width: auto;
+	}
+
+	.wpsus-checkboxes {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.wpsus-table-scroll {
+		max-height: 65vh;
+	}
+}
+
+@media (max-width: 600px) {
+	.wpsus-map-row {
+		display: flex;
+		flex-wrap: wrap;
+	}
+
+	.wpsus-map-row select,
+	.wpsus-map-row input {
+		flex: 1 1 100%;
+		width: 100%;
+	}
+
+	.wpsus-map-row .wpsus-arrow {
+		display: none;
+	}
+
+	.wpsus-remove-map {
+		margin-left: auto;
+	}
+
+	.wpsus-list-foot {
+		justify-content: center;
+	}
 }
