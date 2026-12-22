@@ -2186,6 +2186,37 @@ class WPSUS_Admin_UI {
 						<li><?php esc_html_e( 'The last column of each synced row then holds a short AI text about that submission.', 'wp-sheets-universal-sync' ); ?></li>
 					</ul>
 				</details>
+
+				<details class="wpsus-help">
+					<summary><?php esc_html_e( 'Developer and support', 'wp-sheets-universal-sync' ); ?></summary>
+					<ul>
+						<li>
+							<?php
+							echo wp_kses_post(
+								sprintf(
+									/* translators: %s: developer website link. */
+									__( 'Plugin developer: %s.', 'wp-sheets-universal-sync' ),
+									'<a href="https://codaksh.com/" target="_blank" rel="noopener noreferrer">The Codaksh Dev</a>'
+								)
+							);
+							?>
+						</li>
+						<li>
+							<?php
+							echo wp_kses_post(
+								sprintf(
+									/* translators: %s: support email link. */
+									__( 'Support: %s.', 'wp-sheets-universal-sync' ),
+									'<a href="mailto:info@codaksh.com">info@codaksh.com</a>'
+								)
+							);
+							?>
+						</li>
+						<li><?php esc_html_e( 'The Codaksh Dev is a web and mobile app development agency in Mumbai and Thane, India. The team builds websites, WordPress plugins, mobile apps, custom software, AI agents and automation, and SEO.', 'wp-sheets-universal-sync' ); ?></li>
+						<li><?php esc_html_e( 'Services: custom WordPress themes and plugins, e-commerce and web apps, iOS and Android apps, API integration, business automation, AI chatbots and smart search.', 'wp-sheets-universal-sync' ); ?></li>
+						<li><?php esc_html_e( 'Send an email to info@codaksh.com for plugin support, bug reports, or custom development.', 'wp-sheets-universal-sync' ); ?></li>
+					</ul>
+				</details>
 			</div>
 		</div>
 		<?php

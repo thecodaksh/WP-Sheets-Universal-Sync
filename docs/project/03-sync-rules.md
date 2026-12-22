@@ -60,10 +60,10 @@ All matching rules run. One submission can write to more than one sheet.
 Examples:
 
 - `Sheet1` stays `Sheet1`.
-- `{form_title} ({form_id})` gives `admission-form (321)`.
+- `{form_title} ({form_id})` gives `admission-form (<form-id>)`.
 - `Entries - {form_title}` gives `Entries - Contact form 1`.
 
-In a real test, CF7 forms 320 and 321 made tabs `Contact form 1 (320)` and `admission-form (321)`.
+In a local test, CF7 forms made tabs from the form title and form ID, for example `Contact form 1 (<form-id>)`.
 
 ## Row identity, update, delete and dedupe
 

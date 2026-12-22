@@ -11,7 +11,7 @@ Top-level menu: **Sheets Sync** (dashicon `dashicons-editor-table`, position 80)
 | Summary | `wpsus-summary` | `render_summary_page()` | Connection status, stat cards, recent logs, quick actions, setup help. |
 | Sync Rules | `wpsus-rules` | `render_rules_page()` | Rule list, add rule, templates for new rules and mapping rows. Each rule card shows a number (Rule 1, Rule 2, ...) and a summary line: provider · forms · tab. Each rule has a **Lookup column** text box (default `_wpsus_id`) for row update, delete and duplicate protection. |
 | Settings | `wpsus-settings` | `render_settings_page()` | Connection form, Google Cloud Setup Checklist card, Google OAuth card, Create Spreadsheet & Sheet card, Test Connection card, Sheet Columns card, View / Clear / Download card, AI card. |
-| Help | `wpsus-help` | `render_help_page()` | Setup guides with Google Cloud links, Apps Script code, test option help, field keys, logs info. |
+| Help | `wpsus-help` | `render_help_page()` | Setup guides with Google Cloud links, Apps Script code, test option help, field keys, logs info, and developer/support details (The Codaksh Dev, https://codaksh.com/, info@codaksh.com). |
 | Sync Logs | `wpsus-logs` | `render_logs_page()` | Log list with source and status filters, search, pages of 25, signature verify, clear logs. |
 | Setup Wizard (hidden) | `wpsus-setup` | `render_wizard_page()` | 6-step wizard. |
 | Google OAuth callback (hidden) | `wpsus-oauth-callback` | `render_oauth_callback_page()` | Fallback page; normal flow redirects in `admin_init`. |

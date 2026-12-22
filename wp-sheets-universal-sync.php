@@ -1,12 +1,14 @@
 <?php
 /**
  * Plugin Name: WP Sheets Universal Sync
- * Plugin URI:  https://example.com/wp-sheets-universal-sync
+ * Plugin URI:  https://codaksh.com/
  * Description: Syncs form submissions from Contact Form 7, Elementor Pro Forms, WPForms, Gravity Forms and Ninja Forms to Google Sheets in real time.
  * Version:     1.9.0
  * Requires at least: 6.0
  * Requires PHP: 7.4
- * Author:      WP Sheets Universal Sync
+ * Author:      The Codaksh Dev
+ * Author URI:  https://codaksh.com/
+ * Support:     info@codaksh.com
  * License:     GPL-2.0-or-later
  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
  * Text Domain: wp-sheets-universal-sync

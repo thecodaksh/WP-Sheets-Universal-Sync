@@ -2,19 +2,19 @@
 Contributors: thecodaksh
 Tags: google sheets, contact form 7, elementor, wpforms, gravity forms, ninja forms, sync
 Requires at least: 6.0
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
 Stable tag: 1.9.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Automatically sync form submissions to Google Sheets in real time — 100% free with unlimited rows.
+Automatically sync form submissions to Google Sheets in real time. Core sync is free forever, with unlimited rows and unlimited rules.
 
 == Description ==
 
 Stop manually exporting CSV files! WP Sheets Universal Sync connects your WordPress site directly to Google Sheets so your team can view live leads and form entries in a clean spreadsheet.
 
-Unlike freemium connectors that lock basic features behind expensive upgrades, WP Sheets Universal Sync gives you unlimited syncing out of the box.
+Core sync is free with no row limit and no locked features. All five form plugins, all connection modes, and unlimited sync rules work in the free plugin.
 
 **Key Features:**
 
@@ -60,7 +60,7 @@ Unlike freemium connectors that lock basic features behind expensive upgrades, W
 
 = Is there a limit on how many rows I can sync? =
 
-No. The plugin has zero row limits and is completely free to use.
+No. The core sync has zero row limits and is free to use. There are no per-row or per-submission fees.
 
 = Does my data pass through your servers? =
 
@@ -77,6 +77,49 @@ The row is saved in a retry queue. The plugin tries again after 5 minutes, after
 = Can I add the AI summary column? =
 
 Yes. Add an OpenAI-compatible endpoint, model name, and API key in Settings > AI Summary. Then tick "Add AI Summary column" in a rule. AI is off by default.
+
+== Support ==
+
+Need help or want to report a bug?
+
+* Developer: [The Codaksh Dev](https://codaksh.com/)
+* Support email: [info@codaksh.com](mailto:info@codaksh.com)
+* Website: https://codaksh.com/
+
+The Codaksh Dev is a web and mobile app development agency in Mumbai and Thane, India. The team builds websites, WordPress plugins, mobile apps, custom software, AI agents and automation, and SEO.
+
+== External services ==
+
+This plugin connects to outside services only to send form data to the destination you choose. It does not send your data to the plugin developer.
+
+**Google Sheets API**
+* Used in Google account (OAuth 2.0) and Service Account JSON modes to read sheet headers, write rows, update rows, delete rows, and manage tabs and columns.
+* Data sent: spreadsheet ID, tab name, column headers, form field names, form field values, submission time, page URL, form title and ID, and the row key.
+* [Google APIs Terms of Service](https://developers.google.com/terms)
+* [Google Privacy Policy](https://policies.google.com/privacy)
+* [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy)
+
+**Google Drive API**
+* Used with read-only file metadata access to list your spreadsheets in the spreadsheet picker.
+* Data sent: the access token for your connected Google account. No file content is sent.
+* [Google APIs Terms of Service](https://developers.google.com/terms)
+* [Google Privacy Policy](https://policies.google.com/privacy)
+
+**Google OAuth 2.0**
+* Used when you click Connect with Google. The plugin sends your OAuth client ID and secret to Google, and stores the access token and refresh token in your WordPress database.
+* [Google APIs Terms of Service](https://developers.google.com/terms)
+* [Google Privacy Policy](https://policies.google.com/privacy)
+
+**Google Apps Script Web App (webhook mode)**
+* Used when you choose the Apps Script Webhook URL connection mode. The plugin sends each row as JSON to the Web App URL that you enter.
+* Data sent: spreadsheet ID, tab name, row values, and an HMAC signature header.
+* [Google APIs Terms of Service](https://developers.google.com/terms)
+* [Google Privacy Policy](https://policies.google.com/privacy)
+
+**AI summary endpoint (optional, off by default)**
+* Used only when you turn on AI Summary and add your own OpenAI-compatible endpoint, model, and API key.
+* Data sent: the form field values of the row that needs a summary.
+* The endpoint and its terms are chosen by you. Check the privacy policy and terms of your AI provider.
 
 == Changelog ==
 

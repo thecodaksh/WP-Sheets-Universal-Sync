@@ -100,11 +100,11 @@
   - "already exists" race error treated as success
   - raw append with create option
   - option off: no sheet list call
-- Real test on a local WordPress site (Service Account mode, real spreadsheet):
-  - Rule: provider `cf7`, form IDs `320,321`, tab name `{form_title} ({form_id})`, `auto_create_tab` on, `auto_map` on, timestamp/page URL/form source on.
-  - Submitted CF7 form 320 via its REST feedback route. Result: `mail_sent`. Tab `Contact form 1 (320)` was created with headers `Submitted At`, `Page URL`, `Form Source`, `your-name`, `your-email`, `your-subject`, `your-message` and one data row. Log row success.
-  - Submitted CF7 form 321 the same way. Result: `mail_sent`. Tab `admission-form (321)` was created with 26 headers (3 extra + 23 form fields) and one data row. Log row success.
-  - Earlier failed attempts (wrong spreadsheet ID typed in the test script, missing required CF7 fields) left failed log rows and were not deleted.
+- Real test on a local WordPress site (Service Account mode, test spreadsheet):
+  - Rule: provider `cf7`, form IDs `<form-id-1>,<form-id-2>`, tab name `{form_title} ({form_id})`, `auto_create_tab` on, `auto_map` on, timestamp/page URL/form source on.
+  - Submitted a CF7 form via its REST feedback route. Result: `mail_sent`. A tab named from the form title and ID was created with the expected headers (`Submitted At`, `Page URL`, `Form Source`, and the form field labels) and one data row. Log row success.
+  - Submitted a second CF7 form the same way. Result: `mail_sent`. A second tab was created with the expected headers and one data row. Log row success.
+  - Earlier failed attempts (wrong spreadsheet ID, missing required CF7 fields) left failed log rows and were not deleted.
   - Original rules were restored after the test.
 - Not viewed: the new checkbox was not checked in a real browser.
 
@@ -147,14 +147,7 @@
 
 ## Test site facts (local)
 
-- Site URL: local test site only (not published here)
-- Mode: `service_account`
-- Service account: `<service-account-email>`, project `<google-cloud-project-id>`
-- Test spreadsheet ID: `<test-spreadsheet-id>` (44 characters)
-- Rules after tests: 3 rules, all to `Sheet1` (cf7 `*`; elementor `*`; elementor `300,319`)
-- CF7 forms: 320 "Contact form 1" (page `/contact-us/`, ID 93); 321 "admission-form" (page ID 295)
-- The real sheet still has test tabs `Contact form 1 (320)` and `admission-form (321)` and old `Sheet1` rows. Delete them if not needed.
-- Active plugins on test site: all-in-one-wp-migration-unlimited-main, contact-form-7, elementor, my-advanced-formkit, popup-builder, post-smtp, wp-sheets-universal-sync. Elementor Pro is not active.
+Do not store real credentials, real spreadsheet IDs, service account emails, Google Cloud project IDs, or personal form entries in these docs. Use placeholders such as `<service-account-email>`, `<google-cloud-project-id>`, and `<test-spreadsheet-id>`. Keep local site URLs and test data in your local environment only.
 
 ## How to run local checks
 

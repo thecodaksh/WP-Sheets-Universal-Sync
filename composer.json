@@ -3,6 +3,17 @@
     "description": "WP Sheets Universal Sync - WordPress plugin test suite.",
     "type": "wordpress-plugin",
     "license": "GPL-2.0-or-later",
+    "authors": [
+        {
+            "name": "The Codaksh Dev",
+            "email": "info@codaksh.com",
+            "homepage": "https://codaksh.com/"
+        }
+    ],
+    "support": {
+        "email": "info@codaksh.com",
+        "url": "https://codaksh.com/"
+    },
     "require-dev": {
         "phpunit/phpunit": "^10.5"
     },

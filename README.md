@@ -26,6 +26,16 @@
 
 Contributions, bug reports, and feature requests are welcome! Feel free to open an issue or submit a pull request.
 
+## 🛠 Developer and Support
+
+- **Developer:** [The Codaksh Dev](https://codaksh.com/)
+- **Support email:** [info@codaksh.com](mailto:info@codaksh.com)
+- **Website:** [https://codaksh.com/](https://codaksh.com/)
+
+The Codaksh Dev is a web and mobile app development agency in Mumbai and Thane, India. The team builds websites, WordPress plugins and themes, mobile apps, custom software, AI agents and automation, and SEO.
+
+For plugin support, bug reports, or custom development, email [info@codaksh.com](mailto:info@codaksh.com).
+
 ## 📄 License
 
 Licensed under the GPL-2.0-or-later (GPLv2 or later). Free for personal and commercial projects. See [LICENSE](LICENSE) for the full license text.

@@ -315,6 +315,9 @@ class AdminUiIntegrationTest extends TestCase {
 		$this->assertStringContainsString( 'Help', $out );
 		$this->assertStringContainsString( 'doPost', $out );
 		$this->assertStringContainsString( 'wpsus-app', $out );
+		$this->assertStringContainsString( 'The Codaksh Dev', $out );
+		$this->assertStringContainsString( 'https://codaksh.com/', $out );
+		$this->assertStringContainsString( 'info@codaksh.com', $out );
 	}
 
 	public function test_pages_render_nothing_for_users_without_manage_options() {
