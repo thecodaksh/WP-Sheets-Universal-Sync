@@ -4,7 +4,7 @@ Tags: google sheets, contact form 7, elementor, wpforms, gravity forms, ninja fo
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.6.0
+Stable tag: 1.9.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -34,6 +34,11 @@ Unlike freemium connectors that lock basic features behind expensive upgrades, W
 
 * Contact Forms: Capture entries instantly from Contact Form 7, Elementor Pro Forms, WPForms, Gravity Forms, and Ninja Forms.
 * Optional AI Summary: Add a short AI summary column to synced rows.
+* Automatic Retry Queue: A failed row is saved and retried after 5 minutes, after 30 minutes, and after 2 hours. After the last retry it is marked failed.
+* Failure Alerts and Resend: Optional email alert when a row fails (one per hour at most). Click Resend on a failed row in Sync Logs to try again now.
+* Row Update, Delete and No Duplicates: Each rule has a lookup column (default `_wpsus_id`). The plugin writes a row key in that column, updates the same row when a resend or retry runs, and never appends the same submission twice. Gravity Forms entry edits update the row; entry deletes remove the row. OAuth and Service Account modes.
+* Easy Setup: Service Account JSON is the quick start path in the Setup Wizard and needs no app verification. The plugin shows the service account email with a copy button after you save the key. A Google Cloud checklist on Settings and in the wizard links to each Google Cloud page. The OAuth redirect URI has a copy button.
+* Quota and Busy Handling: Google API rate-limit (429) and server (5xx) errors show a clear message and queue the row for retry.
 * Signed Sync Logs: Track errors from Google Sheets, forms, Email / SMTP, AI, security, and WordPress.
 
 **Admin Pages:**
@@ -65,11 +70,48 @@ No. All data is sent directly from your WordPress site to Google Sheets. You can
 
 Contact Form 7, Elementor Pro Forms, WPForms, Gravity Forms, and Ninja Forms.
 
+= What happens if Google is slow or down when a form is submitted? =
+
+The row is saved in a retry queue. The plugin tries again after 5 minutes, after 30 minutes, and after 2 hours. Failed rows show a Resend button in Sync Logs. You can turn on failure alert emails in Settings > Failure Alerts. The form submission itself is never blocked.
+
 = Can I add the AI summary column? =
 
 Yes. Add an OpenAI-compatible endpoint, model name, and API key in Settings > AI Summary. Then tick "Add AI Summary column" in a rule. AI is off by default.
 
 == Changelog ==
+
+= 1.9.0 =
+* Row identity: each submission gets a stable row key. The key uses the form entry ID when the provider gives one (WPForms, Gravity Forms, Ninja Forms), or a short hash of the submit time and field values.
+* New rule option "Lookup column" (default `_wpsus_id`). In OAuth and Service Account modes, the plugin writes the row key in that column, adds the column header to row 1 when missing, and puts the key in the row.
+* Update instead of append: when a row with the same key is already in the lookup column, the plugin updates that row. A retry or Resend after a timeout never appends the same submission twice.
+* Gravity Forms: editing an entry updates its sheet row (through `gform_post_update_entry` and `gform_after_update_entry`), and deleting an entry deletes its row (`gform_delete_entry`). Entry edits never append a new row.
+* Delete and update failures go to the retry queue with their own job type, so the 5-minute, 30-minute and 2-hour retries also finish a failed row delete or edit.
+* Sync Logs show clear messages for appended, updated, deleted and not-found rows. Rules with an empty lookup column keep the old append-only behaviour. Webhook mode cannot update or delete rows.
+* Rules saved before 1.9.0 get the default `_wpsus_id` lookup column. Clear the field to turn it off.
+
+= 1.8.0 =
+* Setup ease: Service Account JSON is now the quick start path. On a fresh setup, wizard step 2 preselects Service Account JSON with a "Quick start" badge and an open Google Cloud checklist.
+* Settings and wizard: after you save a Service Account JSON key, the plugin reads its client_email and shows the service account email with a Copy email button. Share each sheet with that email as Editor.
+* New "Google Cloud Setup Checklist" card on Settings with step-by-step checklists for all three connection modes. Each step links to the exact Google Cloud page (Sheets API, Drive API, Service Accounts, OAuth consent screen, Credentials, Apps Script).
+* OAuth checklist now has a Copy URI button for the authorized redirect URI in the wizard, Settings and Help. Help page Mode B and Mode C guides also link to the Google Cloud pages.
+
+= 1.7.0 =
+* Sync reliability: a failed row is now saved in a retry queue and tried again after 5 minutes, after 30 minutes, and after 2 hours (3 retries). The form submission is never blocked.
+* Sync Logs: failed rows that are in the queue show a Resend button to try again at once. Resend uses the current rule settings, so you can fix the Spreadsheet ID, tab name, or mapping first.
+* Settings: new Failure Alerts section. Turn on an alert email for failed rows and choose the address (blank uses the site admin email). At most one alert email is sent per hour per site.
+* Google API rate-limit (429) and server (5xx) errors now show a clear "busy or quota" message and queue the row for retry.
+* Faster writes: row 1 headers are cached for 10 minutes per tab, so automatic field mapping needs fewer Google API calls. Header changes refresh the cache.
+* Sync Logs: each failed sheet row now stores a link to its retry entry. Retry attempts are logged with the attempt number and the next retry time.
+* New DB tables and columns are added on update. Uninstall removes the queue table and new transients.
+
+= 1.6.2 =
+* Sync Rules: new Spreadsheet picker. It lists the spreadsheets in your Google account (Google Drive API). Pick one and the Spreadsheet ID box fills in. The box stays editable for manual input.
+* Sync Rules: new tab picker. It lists the tabs of the selected spreadsheet and fills the Sheet / Tab name box. Tab name patterns with {form_title} and {form_id} still work when typed by hand.
+* Google account (OAuth 2.0) and Service Account connections now also ask for read-only Drive file details, so the plugin can list your spreadsheets. Reconnect the Google account once after the update. In Google Cloud, enable the Google Drive API for the project.
+* Webhook mode cannot list sheets or tabs. The pickers show a hint and both text boxes still work.
+
+= 1.6.1 =
+* Sync Rules: each rule card shows its number (Rule 1, Rule 2, ...) and a short summary of the provider, forms, and tab. The summary updates as you change the fields.
 
 = 1.6.0 =
 * Sync Logs: new status filter (All statuses / Success / Failed), search box, and numbered pages with 25 entries per page. Filters and search stay when you change page.

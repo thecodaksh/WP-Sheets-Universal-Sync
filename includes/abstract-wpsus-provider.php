@@ -72,6 +72,7 @@ abstract class WPSUS_Abstract_Provider implements WPSUS_Form_Provider_Interface 
 	 *   'page_url'      => 'https://example.com/contact/',
 	 *   'fields'        => [ 'your-name' => 'Jane' ],
 	 *   'field_labels'  => [ 'your-name' => 'Your Name' ],
+	 *   'entry_id'      => '123',
 	 * ]
 	 *
 	 * @param string|int $form_id    Form identifier in the source plugin.
@@ -79,9 +80,10 @@ abstract class WPSUS_Abstract_Provider implements WPSUS_Form_Provider_Interface 
 	 * @param array      $fields     Raw field key => value pairs.
 	 * @param string     $page_url   Page URL, optional.
 	 * @param array      $labels     Field key => field label, optional.
+	 * @param string     $entry_id   Form plugin entry ID, optional. Used for the row key.
 	 * @return array
 	 */
-	protected function normalize( $form_id, $form_title, $fields, $page_url = '', $labels = array() ) {
+	protected function normalize( $form_id, $form_title, $fields, $page_url = '', $labels = array(), $entry_id = '' ) {
 		$clean_fields = array();
 		$clean_labels = array();
 
@@ -111,6 +113,7 @@ abstract class WPSUS_Abstract_Provider implements WPSUS_Form_Provider_Interface 
 			'page_url'      => esc_url_raw( $page_url ),
 			'fields'        => $clean_fields,
 			'field_labels'  => $clean_labels,
+			'entry_id'      => (string) $entry_id,
 		);
 	}
 

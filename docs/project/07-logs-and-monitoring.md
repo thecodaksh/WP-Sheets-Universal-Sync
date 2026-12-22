@@ -5,7 +5,7 @@ Classes: `WPSUS_Sync_Log` (storage, signatures, queries) and `WPSUS_System_Log` 
 ## Log table
 
 Table: `{prefix}wpsus_logs`, created by `WPSUS_Sync_Log::create_table()` with `dbDelta()`.
-DB version option: `wpsus_db_version` = `1.1.0`.
+DB version option: `wpsus_db_version` = `1.2.0`.
 
 | Column | Type | Notes |
 | --- | --- | --- |
@@ -18,6 +18,7 @@ DB version option: `wpsus_db_version` = `1.1.0`.
 | `sheet_name` | varchar(255) | Target tab |
 | `status` | varchar(20) | `success` or `failed` |
 | `message` | text | Readable message |
+| `queue_id` | bigint unsigned | 0, or the retry queue row ID for failed sheet rows |
 | `hash` | varchar(64) | HMAC-SHA256 signature |
 | `created_at` | datetime | UTC |
 
@@ -107,6 +108,35 @@ Data helpers in `WPSUS_Sync_Log`:
 - `count_logs($source = '', $status = '', $search = '')` returns the number of rows for the same filters. Used for totals, page count, and status tab counts.
 - `get_summary_counts()` and `count_by_source()` feed the Summary page cards and the source pills.
 - Search uses `$wpdb->esc_like()` and prepared statements, so `%` and quotes are literal text. Search text is cut to 100 characters.
+
+## Retry queue and failure alerts
+
+Class: `WPSUS_Retry_Queue` (`includes/class-wpsus-retry-queue.php`). Table: `{prefix}wpsus_queue`. DB option: `wpsus_queue_db_version` = `1.0.0`.
+
+When a rule sync fails in `WPSUS_Sync_Engine::sync_to_rule()`:
+
+1. `WPSUS_Retry_Queue::enqueue()` saves the rule snapshot and the full normalized submission as JSON (`payload`), with `status = pending`, `attempts = 1`, `max_attempts = 4`.
+2. A failed log row is written with `queue_id` set, and the message gets "Retry 1 of 3 is scheduled at <site time>."
+3. An alert email is sent when `email_alerts` is on (see below).
+
+Cron: the hook `wpsus_retry_event` runs every 5 minutes (`wpsus_five_minutes` schedule, added by the plugin). `process_due()` tries up to 20 pending rows whose `next_attempt_at` is now or in the past.
+
+Retry timeline (`backoff()`):
+
+| Attempt | When | Result |
+| --- | --- | --- |
+| First try | on form submit | inline; on failure the row is queued |
+| Retry 1 | 5 minutes later | `attempts = 2`; failure waits 30 minutes |
+| Retry 2 | 30 minutes after retry 1 | `attempts = 3`; failure waits 2 hours |
+| Retry 3 | 2 hours after retry 2 | `attempts = 4`; failure is final: `status = failed`, alert email, Resend offered |
+
+Each retry calls `WPSUS_Sync_Engine::apply_rule()` (no logging inside) and writes a log row with the same `queue_id`. Success marks the queue row `done`. Before each retry, `resolve_rule()` uses the current matching rule (same provider, raw tab pattern, and form match) when it still exists, so fixing a Spreadsheet ID, tab pattern, or mapping in the rule is used on the next try. If no current rule matches, the saved rule snapshot is used.
+
+Resend (Sync Logs): POST `wpsus_resend_row` + `wpsus_resend_row_nonce`. `WPSUS_Retry_Queue::resend()` resets `attempts` to 0 and tries now. If it fails, the row is back to `pending` with a 5-minute wait and a fresh set of 3 retries. Resend on a `done` row returns `wpsus_queue_done`; a missing row returns `wpsus_queue_missing`; a failed try returns `wpsus_retry_pending` or `wpsus_retry_failed`.
+
+Alert email (`maybe_send_alert()`): sent when `email_alerts` is on. Recipient = `alert_email` or the site `admin_email` when blank. Sent on first failure and on final failure (not on intermediate retries). Throttled by the `wpsus_alert_t_` + md5(recipient) transient for 1 hour. The email has the site, form, tab, Spreadsheet ID, error, retry status, time, and a link to `page=wpsus-logs&status=failed`. Sending uses `wp_mail()`; a mail failure is logged by the existing `wp_mail_failed` listener.
+
+Pruning: `prune()` runs about once in 50 enqueues. It deletes finished rows older than 7 days, and keeps the table under `MAX_ROWS = 2000` by deleting the oldest finished rows. Pending rows are never deleted by pruning.
 
 ## What is not logged
 

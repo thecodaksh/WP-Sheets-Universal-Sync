@@ -26,7 +26,7 @@ On first setup, the plugin sends you to **Sheets Sync > Setup Wizard** (`admin.p
 The wizard has 6 steps:
 
 1. **Welcome** — short intro.
-2. **Connection** — pick one connection mode and enter its details.
+2. **Connection** — pick one connection mode and enter its details. Service Account JSON is the quick start (no app verification) and is preselected on a fresh setup. Each mode panel has an open Google Cloud checklist with direct links, a Copy URI button for OAuth, and a Copy email button for the saved service account.
 3. **Test** — send one test row to check the connection.
 4. **First rule** — create the first sync rule (form plugin, form ID, Spreadsheet ID, tab name, auto-map and extra columns on by default).
 5. **AI** — optional AI summary settings.
@@ -55,7 +55,8 @@ The plugin uses **one** mode at a time: `wpsus_settings[connection_mode]`.
 
 Details:
 
-- Scopes: `https://www.googleapis.com/auth/spreadsheets openid email`
+- Scopes: `https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.metadata.readonly openid email`
+- The Drive scope is read-only file details. The rule page uses it to list spreadsheets in the account. Google Drive API must be enabled in the same Google Cloud project.
 - Auth URL: `https://accounts.google.com/o/oauth2/v2/auth`
 - Token URL: `https://oauth2.googleapis.com/token`
 - Revoke URL: `https://oauth2.googleapis.com/revoke`
@@ -65,12 +66,15 @@ Details:
 - OAuth is blocked on plain `http://` sites with a warning, because Google accepts only `https://` redirect URLs (`http://localhost` is also allowed).
 - **Disconnect** revokes the token and deletes the saved tokens.
 
-### Mode 2: Service Account JSON
+### Mode 2: Service Account JSON (quick start)
 
-1. In Google Cloud Console, create a Service Account and a JSON key.
-2. Enable the **Google Sheets API** for the project.
-3. Share each target spreadsheet with the service account email (`client_email`) as **Editor**.
-4. Paste the whole JSON key into the Service Account JSON field. Save.
+1. Enable the **Google Sheets API** for the project. Optional: enable the **Google Drive API** so the spreadsheet picker can list files (https://console.cloud.google.com/apis/library/sheets.googleapis.com and https://console.cloud.google.com/apis/library/drive.googleapis.com).
+2. Create a Service Account and a JSON key (https://console.cloud.google.com/iam-admin/serviceaccounts).
+3. Paste the whole JSON key into the Service Account JSON field. Save.
+4. The plugin reads `client_email` from the saved JSON and shows the service account email with a **Copy email** button (Settings checklist and wizard step 2).
+5. Share each target spreadsheet with that email as **Editor**.
+
+The plugin shows the same checklist on Settings > Google Cloud Setup Checklist.
 
 Details:
 
@@ -131,7 +135,7 @@ Option key: `wpsus_settings`
 
 | Field | Default | Notes |
 | --- | --- | --- |
-| `connection_mode` | `webhook` | One of `webhook`, `service_account`, `oauth` |
+| `connection_mode` | `webhook` (wizard preselects `service_account` on a fresh setup) | One of `webhook`, `service_account`, `oauth` |
 | `webhook_url` | empty | Must be a valid Apps Script `/exec` URL |
 | `service_account_json` | empty | Stored as text; never shown again |
 | `oauth_client_id` | empty | 8–250 chars, `A-Za-z0-9._-` |

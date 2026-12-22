@@ -1,6 +1,53 @@
 # Testing and Release
 
-## What was checked (up to 1.6.0)
+## What was checked (up to 1.9.0)
+
+### 1.9.0 — row lookup column, update/delete, dedupe on retry
+
+- `php -l` passed on all changed PHP files. `node --check` passed on `assets/js/admin.js`.
+- CLI checks with a fake Google Sheets backend (122/122 passed):
+  - Version `1.9.0` in the plugin constant, readme stable tag, readme changelog (1.8.0 kept), CSS header.
+  - `rule_lookup_column()`: `_wpsus_id` when the key is absent, empty string stays empty, custom name trimmed. `sanitize_rules()`: absent field gets `_wpsus_id`, posted blank stays blank, long name cut to 100 chars.
+  - `build_row_key()`: uses entry ID (`wpforms-42-101`), stable for the same entry, hash fallback without entry ID, differs for other field values, keeps a saved `row_id`, removes unsafe chars. `normalize()` stores `entry_id`.
+  - First sync adds the lookup header once, appends the row with the key in the lookup column. Same entry again updates that row (no new row, no header rewrite, no second append). New entry appends. Existing lookup header is not rewritten. Custom lookup column works. A mapped lookup header gets the key, not the field value.
+  - Update-only: updates an existing row, returns `not_found` and never appends when the key is missing, errors without a lookup column. Blank lookup keeps append-only with no key column.
+  - Delete: removes the matching row with `deleteDimension` (`sheetId`, `startIndex = row - 1`, `endIndex = row`), keeps header and other rows; missing row returns `not_found` with no extra API call; missing lookup header returns `not_found`; blank lookup errors.
+  - Webhook mode with a lookup column still appends plain values (no key, no Sheets API calls); update-only and delete return clear errors.
+  - Lost reply: first try appends the row but Google returns HTTP 500. `process()` queues the row (`op = sync`, `row_id` saved) and logs the retry time. After the due time, `process_due()` finds the row by key and updates it. Still one data row, no second append, success log says the row was updated instead of appending a duplicate.
+  - Entry change flow: `process_update` updates the row and logs the edit message; missing row logs the info message with no append. `process_delete` deletes the row and logs the delete message; missing row logs the info message. Blank lookup skips both actions with no HTTP calls or logs.
+  - Delete failure queues `op = delete`; retry deletes the row once and logs `Row deleted from the sheet (retry 1 of 3).`. Update failure queues `op = update`; retry updates the row and logs `Row updated in the sheet (retry 1 of 3).`.
+  - Old queue payload without `op` runs as a sync job and appends. Unknown `op` is stored as `sync`.
+  - Gravity Forms adapter with a fake `GFAPI`: submit hook appends with key `gravityforms-7-55`; both edit hooks in one request make one row update and no append; admin edit updates the row; edit of an entry without a row logs the info message and does not append; delete hook removes the row; delete of a missing row logs the info message; blank lookup makes no HTTP calls.
+  - Rules page and wizard step 4 render the lookup field (existing rules show `_wpsus_id`, saved blank stays blank, template and wizard prefilled `_wpsus_id`).
+- HTTP checks on the local site with admin cookies: Sync Rules and Wizard step 4 returned HTTP 200, showed the lookup column inputs (existing rules, template, wizard), and had no PHP errors.
+- Cleanup check: test log rows and queue rows were removed. Logs stayed at max ID 110 (13 rows), queue rows 0, rules 2, mode `service_account`, no leftover test transients.
+- Not tested live: a real Google Sheet row update/delete (fake HTTP was used), Gravity Forms edit/delete hooks in a real Gravity Forms install (fake `GFAPI` and `do_action` were used), and WPForms/Ninja entry IDs from real submissions.
+
+### 1.8.0 — setup ease: Service Account quick start, Google Cloud checklists, copy buttons
+
+- `php -l` passed on all changed PHP files. `node --check` passed on `assets/js/admin.js`.
+- CLI checks on the local site with rendered admin HTML (86/86 passed):
+  - Version `1.8.0` in the plugin constant, readme stable tag, readme 1.8.0 changelog block, and CSS header; 1.7.0 changelog block kept.
+  - `WPSUS_Settings::get_service_account_email()`: returns the saved JSON `client_email`, returns empty for empty JSON, bad JSON, and invalid email, and reads a custom valid email.
+  - Settings page: Google Cloud Setup Checklist card exists with all three checklists; all six Google Cloud links present; Service Account radio is first and checked; quick start label shown; service account email shown in a code block; email copy block with `wpsus-sa-email`; Service Account checklist open in Service Account mode and OAuth checklist closed; OAuth copy block uses `wpsus-cloud-oauth-uri` and the OAuth card keeps `wpsus-oauth-redirect`; private key text never printed.
+  - Wizard step 2 (saved Service Account mode): Service Account radio checked with Quick start badge; Service Account panel visible and the other two panels hidden; checklist open with Sheets, Drive, and Service Accounts links; email is the saved email in a copy block; OAuth panel has consent, credentials links and the `wpsus-wiz-oauth-redirect` copy block.
+  - Wizard step 2, fresh setup (defaults filter): Service Account preselected, Service Account panel visible, OAuth panel hidden, no email block, checklist open with links.
+  - Wizard step 2, saved webhook ready: webhook checked and open, Service Account panel hidden, no email block. Saved OAuth client without a connection: OAuth stays checked and the Continue button stays hidden.
+  - Settings page with defaults: webhook checked, webhook checklist open, no email block.
+  - Help page: Mode B and Mode C link to the five Google Cloud pages, Mode B title says quick start, copy email text present, redirect URI and script copy blocks present.
+  - Every `data-target` copy button on Settings, Wizard and Help has a matching element ID; plugin IDs (`wpsus-*`) have no duplicates (WordPress core repeats `_wpnonce` and `submit` on its own).
+- HTTP checks on the local site with admin cookies: Settings, Wizard step 2, and Help returned HTTP 200, showed the expected checklist and copy blocks, and had no PHP errors (only another plugin's JS text matched the warning grep).
+- Not viewed in a real browser: clicking Copy email / Copy URI (the clipboard handler is unchanged and was checked by code) and the new checklist links in Google Cloud.
+
+### 1.7.0 — reliability: retry queue, alert email, Resend, header cache, busy errors
+
+- `php -l` passed on all changed PHP files. `node --check` passed on `assets/js/admin.js`.
+- PHP checks with fake Google responses (77/77 passed): migration (queue table, `queue_id` column, DB versions, 5-minute cron schedule); first failure queues the row, sets a 5-minute next attempt, writes a linked failed log row, and sends one alert email to the alert address with retry status and logs link; alert throttle inside one hour; HTTP 500 and 429 messages; `process_due()` early/late runs; retry success (row done, aligned values appended, success log with retry number); retry exhaustion with waits of 5 min, 30 min, 2 h, no intermediate alerts, final failure alert; Resend success, done-row, missing-row, and failed-resend paths; failed resend schedules 5-minute retry; fixed rule used on retry; webhook-mode queue and retry; two matching rules handled independently; header cache read/write/clear and reload; `wpsus_api_busy` for 429 and 403 rate limit, normal 403 unchanged; alerts off, blank alert email fallback to admin email, settings sanitize.
+- HTTP checks on the local site (16/16 passed): Logs page shows the Resend button and retry text; resend POST without nonce returns 403; resend POST with nonce redirects back with a result notice; Settings page shows the Failure Alerts fields and texts.
+- Cleanup check: test log rows, queue rows, and transients were removed. Rules (2) and connection mode unchanged.
+- Not tested live: a real Google Sheet failure and retry (fake HTTP was used), a real alert email delivery (`wp_mail` was captured), and WP-Cron running a real 5-minute event (event and schedule were checked).
+
+### 1.6.0 — logs list tools and table polish
 
 ### 1.6.0 — logs list tools and table polish
 
@@ -176,5 +223,10 @@ Check: ZIP opens, top folder is `wp-sheets-universal-sync/`, header version matc
 | 1.5.0 | Tab name placeholders `{form_title}` / `{form_id}`; create missing tab option; tab name cleaning. |
 | 1.5.1 | Mapping field dropdown per form; header auto-fill with field label; auto-map uses field labels; providers send labels. |
 | 1.6.0 | Logs list: status filter, search, paging (25/page), short sheet IDs, readable providers, expandable messages, sticky header, footer count. Table hover and polish. Rule option cards, mapping grid, numbered column cards, zebra sheet data table. |
+| 1.6.1 | Rule cards: unique number badge (Rule 1, Rule 2, ...) and live summary (provider · forms · tab). |
+| 1.6.2 | Sync Rules: Google spreadsheet picker and tab picker with manual fallback; Drive read-only scope added for OAuth and Service Account tokens. |
+| 1.7.0 | Reliability: retry queue (5 min / 30 min / 2 h), Resend button on failed log rows, failure alert email setting, 429/5xx busy errors, 10-minute row 1 header cache, `queue_id` log column. |
+| 1.8.0 | Setup ease: Service Account JSON quick start (wizard preselect), saved service account email with Copy email button, Google Cloud Setup Checklist card with direct links for all modes, Copy URI in OAuth checklists, Help mode links. |
+| 1.9.0 | Row identity: stable row key per submission; rule lookup column (default `_wpsus_id`); upsert instead of duplicate append on retry/resend; update row on entry edit and delete row on entry delete (Gravity Forms hooks); retry queue job types sync/update/delete; clear log messages. |
 
 Full changelog is in `readme.txt`.

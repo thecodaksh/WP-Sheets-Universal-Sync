@@ -1,7 +1,7 @@
 # WP Sheets Universal Sync — Project Docs
 
 Docs for the WordPress plugin **WP Sheets Universal Sync**.
-Version: **1.6.0**. License: GPLv2 or later.
+Version: **1.9.0**. License: GPLv2 or later.
 
 These docs describe what the plugin does, how it is built, and how to test and release it.
 They are written in simple English.
@@ -23,12 +23,13 @@ They are written in simple English.
 | [11-testing-and-release.md](11-testing-and-release.md) | Checks done, release steps, known limits, changelog. |
 | [12-troubleshooting.md](12-troubleshooting.md) | Common errors and fixes. |
 | [13-freemium-strategy.md](13-freemium-strategy.md) | Freemium model, competitor prices (Dec 2026), Pro features, selling plan. |
+| [14-competitive-rnd.md](14-competitive-rnd.md) | Deep R&D: competitor strengths, our strengths, gaps scored, priority roadmap (Dec 2026). |
 
 ## Quick facts
 
 - Plugin folder: `wp-content/plugins/wp-sheets-universal-sync/`
 - Plugin file: `wp-sheets-universal-sync.php`
-- Version constant: `WPSUS_VERSION` = `1.6.0`
+- Version constant: `WPSUS_VERSION` = `1.9.0`
 - Text domain: `wp-sheets-universal-sync`
 - Code prefix: `wpsus_` (functions, options) and `WPSUS_` (classes, constants)
 - Form plugins: Contact Form 7, Elementor Pro Forms, WPForms, Gravity Forms, Ninja Forms

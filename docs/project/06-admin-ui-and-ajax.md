@@ -9,9 +9,9 @@ Top-level menu: **Sheets Sync** (dashicon `dashicons-editor-table`, position 80)
 | Page | Slug | Render method | Content |
 | --- | --- | --- | --- |
 | Summary | `wpsus-summary` | `render_summary_page()` | Connection status, stat cards, recent logs, quick actions, setup help. |
-| Sync Rules | `wpsus-rules` | `render_rules_page()` | Rule list, add rule, templates for new rules and mapping rows. |
-| Settings | `wpsus-settings` | `render_settings_page()` | Connection form, Google OAuth card, Create Spreadsheet & Sheet card, Test Connection card, Sheet Columns card, View / Clear / Download card, AI card. |
-| Help | `wpsus-help` | `render_help_page()` | Setup guides, Apps Script code, test option help, field keys, logs info. |
+| Sync Rules | `wpsus-rules` | `render_rules_page()` | Rule list, add rule, templates for new rules and mapping rows. Each rule card shows a number (Rule 1, Rule 2, ...) and a summary line: provider · forms · tab. Each rule has a **Lookup column** text box (default `_wpsus_id`) for row update, delete and duplicate protection. |
+| Settings | `wpsus-settings` | `render_settings_page()` | Connection form, Google Cloud Setup Checklist card, Google OAuth card, Create Spreadsheet & Sheet card, Test Connection card, Sheet Columns card, View / Clear / Download card, AI card. |
+| Help | `wpsus-help` | `render_help_page()` | Setup guides with Google Cloud links, Apps Script code, test option help, field keys, logs info. |
 | Sync Logs | `wpsus-logs` | `render_logs_page()` | Log list with source and status filters, search, pages of 25, signature verify, clear logs. |
 | Setup Wizard (hidden) | `wpsus-setup` | `render_wizard_page()` | 6-step wizard. |
 | Google OAuth callback (hidden) | `wpsus-oauth-callback` | `render_oauth_callback_page()` | Fallback page; normal flow redirects in `admin_init`. |
@@ -29,12 +29,25 @@ Loaded only on plugin page hooks:
   - `nonce` = nonce for action `wpsus_admin_nonce`
   - `i18n` = UI messages
 
+## Google Cloud setup checklists
+
+- `google_cloud_links()` holds the exact Google Cloud URLs: Sheets API library, Drive API library, Service Accounts, Credentials, OAuth consent screen, Apps Script home.
+- `render_service_account_help_steps( $open )` prints a 6-step checklist for Service Account JSON. When a valid Service Account JSON is saved, it reads `client_email` through `WPSUS_Settings::get_service_account_email()` and shows the email in a `wpsus-sa-email` code block with a **Copy email** button.
+- `render_oauth_help_steps( $code_id, $open )` prints the OAuth checklist with a **Copy URI** button. The code block ID changes per page area so IDs stay unique (`wpsus-oauth-redirect`, `wpsus-cloud-oauth-uri`, `wpsus-wiz-oauth-redirect`).
+- Settings shows a **Google Cloud Setup Checklist** card (`#wpsus-cloud-checklist`) with checklists for all three modes. The checklist for the saved mode is open.
+- Wizard step 2 shows the Service Account checklist open in the Service Account panel and the OAuth checklist open in the Google account panel.
+- On a fresh setup (connection not ready, no saved webhook URL and no saved OAuth Client ID), wizard step 2 preselects Service Account JSON with a **Quick start** badge.
+- After a Service Account JSON is saved, the JSON field description also shows the service account email in a `<code>` block.
+
 ## Admin JavaScript (`assets/js/admin.js`)
 
 What the script does:
 
 - **Add Rule** (`#wpsus-add-rule`): clones `#wpsus-rule-template`, replaces `__RULE__` with the next free index, appends the rule, and loads its form picker and field pickers.
-- **Remove rule** (`.wpsus-remove-rule`): removes the rule block.
+- **Rule number and summary:** `renumberRules()` numbers the rule badges in page order after add or remove. `updateRuleSummary()` writes the provider, Form ID (`*` shows "All forms"), and tab name in the card header. It runs on load, on add, and on input or change inside a rule.
+- **Spreadsheet picker** (`.wpsus-spreadsheet-picker`): calls `wpsus_get_spreadsheets` once per page load (shared promise). Picking one writes the ID into `.wpsus-spreadsheet-id-input` and loads that spreadsheet's tabs.
+- **Tab picker** (`.wpsus-tab-picker`): calls `wpsus_get_sheet_tabs` for the Spreadsheet ID in that rule. Results are cached per ID. Typing in the ID box reloads the tabs after 600 ms. Picking a tab writes it into `.wpsus-sheet-name-input`.
+- Pickers have no `name` attribute and never block form submit. On an error, the picker shows the error text and the text boxes stay usable.
 - **Add mapping** (`.wpsus-add-map`): clones `#wpsus-map-template`, replaces `__RULE__` and `__MAP__`, appends the row, and reloads the field pickers.
 - **Remove mapping** (`.wpsus-remove-map`): removes the row.
 - **Form picker** (`.wpsus-form-picker`): calls `wpsus_get_forms` for the rule's provider. Multi-select. Picking `*` clears other picks. Picked IDs are written to `.wpsus-form-id-input` as a comma list. Changing the provider reloads the picker.
@@ -63,6 +76,18 @@ All AJAX handlers check the nonce `wpsus_admin_nonce` (field name `nonce`) with 
 - POST: `provider`, `form_id` (optional; `*` or empty = all forms)
 - Returns: `{ fields: [ { key, label }, ... ] }`
 - Max 50 forms per request. Duplicate keys are skipped.
+
+### `wp_ajax_wpsus_get_spreadsheets` (Admin UI)
+
+- POST: none (nonce only)
+- Uses `WPSUS_Google_Sheets::list_spreadsheets()`.
+- Returns: `{ spreadsheets: [ { id, name }, ... ] }` or an error message.
+
+### `wp_ajax_wpsus_get_sheet_tabs` (Admin UI)
+
+- POST: `spreadsheet_id` (same ID pattern as rules)
+- Uses `WPSUS_Google_Sheets::list_tabs()`.
+- Returns: `{ tabs: [ "Sheet1", ... ] }` or an error message.
 
 ### `wp_ajax_wpsus_send_test` (Settings)
 
@@ -97,6 +122,7 @@ All require `manage_options` and a nonce.
 | Save rules | `wpsus_save_rules` | `wpsus_save_rules` / `wpsus_rules_nonce` | Sanitizes and saves `wpsus_rules`, redirects with `wpsus_notice=rules_saved`. |
 | Clear logs | `wpsus_clear_logs` | `wpsus_clear_logs` / `wpsus_clear_logs_nonce` | Deletes all log rows, redirects with `wpsus_notice=logs_cleared`. |
 | Verify logs | `wpsus_verify_logs` | `wpsus_verify_logs` / `wpsus_verify_logs_nonce` | Checks signatures, redirects with counts. |
+| Resend row | `wpsus_resend_row` (queue ID) | `wpsus_resend_row` / `wpsus_resend_row_nonce` | Tries the queued row now through `WPSUS_Retry_Queue::resend()`. Stores a one-time notice in the `wpsus_resend_msg_` + user ID transient, redirects with `wpsus_notice=resend`. |
 
 ## Logs page list controls (`render_logs_page()`)
 
@@ -113,6 +139,9 @@ Server-rendered GET list. No JavaScript is needed.
 - Source and status filter links keep the other filters and drop `paged`.
 - The search form sends `page`, hidden `source` and `status`, and `s`.
 - The list card head has **Verify signatures** and **Clear Logs** (same POST actions and nonces as before).
+- Failed sheet rows with a `queue_id` that is still in the retry queue (not `done`) show a small **Resend** POST form in the Status cell. The page loads queue statuses in one query with `WPSUS_Retry_Queue::get_statuses()`.
+- After a Resend POST, the page shows the result notice from the transient (success or `Resend failed: ...`).
+- Settings page: the connection form also renders the **Failure Alerts** section (fields `email_alerts` checkbox and `alert_email`), registered in `WPSUS_Settings::register_settings()`.
 - The Sheet column shows the tab name and a short Spreadsheet ID (first 6 + last 4 chars, full ID in the `title`).
 - Provider slugs map to readable labels with `provider_label()` (for example `cf7` becomes Contact Form 7).
 - Messages longer than 160 chars render as a `<details>` block: short preview, click for full text.
@@ -132,7 +161,7 @@ Server-rendered GET list. No JavaScript is needed.
 - Steps: 1 Welcome, 2 Connection, 3 Test, 4 First rule, 5 AI, 6 Finish.
 - Each step has a nonce. The wizard stores errors in a short-lived transient (`wpsus_wizard_err_`) for the next request.
 - Step 2 saves connection settings and starts OAuth when chosen.
-- Step 4 saves one rule through `sanitize_rules()`.
+- Step 4 saves one rule through `sanitize_rules()`. It has a Lookup column field prefilled with `_wpsus_id`; leave it blank to only append.
 - Step 5 saves AI settings through `WPSUS_AI::sanitize_settings()`.
 - The wizard state is the option `wpsus_wizard` = `{ completed: 0|1, step: 1..6 }`.
 - Installations that already have rules count as complete.

@@ -19,7 +19,7 @@ class WPSUS_Google_OAuth {
 	const AUTH_URL      = 'https://accounts.google.com/o/oauth2/v2/auth';
 	const TOKEN_URL     = 'https://oauth2.googleapis.com/token';
 	const REVOKE_URL    = 'https://oauth2.googleapis.com/revoke';
-	const SCOPES        = 'https://www.googleapis.com/auth/spreadsheets openid email';
+	const SCOPES        = 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.metadata.readonly openid email';
 	const STATE_PREFIX  = 'wpsus_oauth_state_';
 	const NOTICE_PREFIX = 'wpsus_oauth_notice_';
 

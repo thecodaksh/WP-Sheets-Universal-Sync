@@ -120,6 +120,11 @@ final class WPSUS_Plugin {
 		WPSUS_Sync_Log::create_table();
 		WPSUS_Settings::set_defaults();
 		update_option( WPSUS_Settings::WIZARD_OPTION, array( 'completed' => 0, 'step' => 1 ), false );
+
+		WPSUS_Retry_Queue::init();
+		WPSUS_Retry_Queue::create_table();
+		update_option( WPSUS_Retry_Queue::DB_OPTION, WPSUS_Retry_Queue::DB_VERSION, false );
+		WPSUS_Retry_Queue::schedule();
 	}
 
 	/**
@@ -145,6 +150,8 @@ final class WPSUS_Plugin {
 	 */
 	public static function maybe_upgrade() {
 		WPSUS_Sync_Log::maybe_upgrade();
+		WPSUS_Retry_Queue::init();
+		WPSUS_Retry_Queue::maybe_upgrade();
 		WPSUS_System_Log::init();
 	}
 
@@ -154,5 +161,6 @@ final class WPSUS_Plugin {
 	 * @return void
 	 */
 	public static function deactivate() {
+		WPSUS_Retry_Queue::unschedule();
 	}
 }

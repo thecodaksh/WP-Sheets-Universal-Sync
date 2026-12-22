@@ -185,15 +185,59 @@ class WPSUS_Form_Manager {
 		try {
 			$this->engine->process( $provider_slug, $submission );
 		} catch ( Throwable $e ) {
-			WPSUS_Sync_Log::add(
-				array(
-					'form_provider' => $provider_slug,
-					'form_id'       => isset( $submission['form_id'] ) ? $submission['form_id'] : '',
-					'form_title'    => isset( $submission['form_title'] ) ? $submission['form_title'] : '',
-					'status'        => 'failed',
-					'message'       => $e->getMessage(),
-				)
-			);
+			$this->log_failure( $provider_slug, $submission, $e->getMessage() );
 		}
+	}
+
+	/**
+	 * Receives an edited entry from a provider. Updates the matching sheet row
+	 * through the rule lookup column. Never appends a new row.
+	 *
+	 * @param string $provider_slug Provider slug.
+	 * @param array  $submission    Normalized submission with entry_id.
+	 * @return void
+	 */
+	public function handle_update( $provider_slug, array $submission ) {
+		try {
+			$this->engine->process_update( $provider_slug, $submission );
+		} catch ( Throwable $e ) {
+			$this->log_failure( $provider_slug, $submission, $e->getMessage() );
+		}
+	}
+
+	/**
+	 * Receives a deleted entry from a provider. Deletes the matching sheet row
+	 * through the rule lookup column.
+	 *
+	 * @param string $provider_slug Provider slug.
+	 * @param array  $submission    Normalized submission with entry_id.
+	 * @return void
+	 */
+	public function handle_delete( $provider_slug, array $submission ) {
+		try {
+			$this->engine->process_delete( $provider_slug, $submission );
+		} catch ( Throwable $e ) {
+			$this->log_failure( $provider_slug, $submission, $e->getMessage() );
+		}
+	}
+
+	/**
+	 * Write one failed log row when an engine call throws.
+	 *
+	 * @param string $provider_slug Provider slug.
+	 * @param array  $submission    Submission.
+	 * @param string $message       Error message.
+	 * @return void
+	 */
+	private function log_failure( $provider_slug, array $submission, $message ) {
+		WPSUS_Sync_Log::add(
+			array(
+				'form_provider' => $provider_slug,
+				'form_id'       => isset( $submission['form_id'] ) ? $submission['form_id'] : '',
+				'form_title'    => isset( $submission['form_title'] ) ? $submission['form_title'] : '',
+				'status'        => 'failed',
+				'message'       => $message,
+			)
+		);
 	}
 }

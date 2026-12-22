@@ -148,7 +148,7 @@ class WPSUS_Provider_WPForms extends WPSUS_Abstract_Provider {
 						/* translators: %s: WPForms form ID. */
 						: sprintf( __( 'WPForms #%s', 'wp-sheets-universal-sync' ), $form_id );
 
-					$manager->handle_submission( $this->get_slug(), $this->normalize( $form_id, $title, $clean, '', $labels ) );
+					$manager->handle_submission( $this->get_slug(), $this->normalize( $form_id, $title, $clean, '', $labels, (string) $entry_id ) );
 				} catch ( Throwable $e ) {
 					// Never break the form submission for the visitor.
 					unset( $e );

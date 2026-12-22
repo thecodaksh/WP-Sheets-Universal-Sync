@@ -52,6 +52,8 @@ class WPSUS_Admin_UI {
 		add_action( 'admin_init', array( $this, 'maybe_redirect_to_wizard' ), 30 );
 		add_action( 'wp_ajax_wpsus_get_forms', array( $this, 'ajax_get_forms' ) );
 		add_action( 'wp_ajax_wpsus_get_fields', array( $this, 'ajax_get_fields' ) );
+		add_action( 'wp_ajax_wpsus_get_spreadsheets', array( $this, 'ajax_get_spreadsheets' ) );
+		add_action( 'wp_ajax_wpsus_get_sheet_tabs', array( $this, 'ajax_get_sheet_tabs' ) );
 	}
 
 	/* ---------------------------------------------------------------------
@@ -144,6 +146,16 @@ class WPSUS_Admin_UI {
 					'selectField'  => __( '— Select form field —', 'wp-sheets-universal-sync' ),
 					'noFields'     => __( 'No fields found for this form. Pick another form.', 'wp-sheets-universal-sync' ),
 					'savedField'   => __( 'Saved field', 'wp-sheets-universal-sync' ),
+					'loadingSheets' => __( 'Loading spreadsheets…', 'wp-sheets-universal-sync' ),
+					'pickSheet'    => __( '— Pick a spreadsheet —', 'wp-sheets-universal-sync' ),
+					'noSheets'     => __( 'No spreadsheets found. Paste the ID above.', 'wp-sheets-universal-sync' ),
+					'sheetsError'  => __( 'Could not load spreadsheets. Paste the ID above.', 'wp-sheets-universal-sync' ),
+					'pickSheetFirst' => __( 'Pick a spreadsheet first', 'wp-sheets-universal-sync' ),
+					'badSheetId'   => __( 'Spreadsheet ID is not valid', 'wp-sheets-universal-sync' ),
+					'loadingTabs'  => __( 'Loading tabs…', 'wp-sheets-universal-sync' ),
+					'pickTab'      => __( '— Pick a tab —', 'wp-sheets-universal-sync' ),
+					'noTabs'       => __( 'No tabs found. Type the tab name above.', 'wp-sheets-universal-sync' ),
+					'tabsError'    => __( 'Could not load tabs. Type the tab name above.', 'wp-sheets-universal-sync' ),
 				),
 			)
 		);
@@ -578,6 +590,55 @@ class WPSUS_Admin_UI {
 	}
 
 	/**
+	 * AJAX: list the spreadsheets in the connected Google account for the rule picker.
+	 *
+	 * @return void
+	 */
+	public function ajax_get_spreadsheets() {
+		if ( ! check_ajax_referer( 'wpsus_admin_nonce', 'nonce', false ) ) {
+			wp_send_json_error( array( 'message' => __( 'Security check failed. Reload the page and try again.', 'wp-sheets-universal-sync' ) ), 403 );
+		}
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Permission denied.', 'wp-sheets-universal-sync' ) ), 403 );
+		}
+
+		$sheets = new WPSUS_Google_Sheets();
+		$list   = $sheets->list_spreadsheets();
+		if ( is_wp_error( $list ) ) {
+			wp_send_json_error( array( 'message' => $list->get_error_message() ) );
+		}
+
+		wp_send_json_success( array( 'spreadsheets' => $list ) );
+	}
+
+	/**
+	 * AJAX: list the tab names of one spreadsheet for the rule picker.
+	 *
+	 * @return void
+	 */
+	public function ajax_get_sheet_tabs() {
+		if ( ! check_ajax_referer( 'wpsus_admin_nonce', 'nonce', false ) ) {
+			wp_send_json_error( array( 'message' => __( 'Security check failed. Reload the page and try again.', 'wp-sheets-universal-sync' ) ), 403 );
+		}
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Permission denied.', 'wp-sheets-universal-sync' ) ), 403 );
+		}
+
+		$spreadsheet_id = isset( $_POST['spreadsheet_id'] ) ? sanitize_text_field( wp_unslash( $_POST['spreadsheet_id'] ) ) : '';
+		if ( ! preg_match( '/^[A-Za-z0-9_-]{10,200}$/', $spreadsheet_id ) ) {
+			wp_send_json_error( array( 'message' => __( 'Spreadsheet ID format is not valid.', 'wp-sheets-universal-sync' ) ) );
+		}
+
+		$sheets = new WPSUS_Google_Sheets();
+		$tabs   = $sheets->list_tabs( $spreadsheet_id );
+		if ( is_wp_error( $tabs ) ) {
+			wp_send_json_error( array( 'message' => $tabs->get_error_message() ) );
+		}
+
+		wp_send_json_success( array( 'tabs' => $tabs ) );
+	}
+
+	/**
 	 * Redirect back to the wizard connection step or the Settings OAuth card.
 	 *
 	 * @param string $return wizard or settings.
@@ -678,25 +739,155 @@ class WPSUS_Admin_UI {
 	}
 
 	/**
-	 * Setup instructions for the Google Cloud OAuth client.
+	 * Google Cloud pages used in the setup checklists.
 	 *
+	 * @return array<string,string>
+	 */
+	private function google_cloud_links() {
+		return array(
+			'sheets_api'       => 'https://console.cloud.google.com/apis/library/sheets.googleapis.com',
+			'drive_api'        => 'https://console.cloud.google.com/apis/library/drive.googleapis.com',
+			'service_accounts' => 'https://console.cloud.google.com/iam-admin/serviceaccounts',
+			'credentials'      => 'https://console.cloud.google.com/apis/credentials',
+			'consent'          => 'https://console.cloud.google.com/apis/credentials/consent',
+			'apps_script'      => 'https://script.google.com/home',
+		);
+	}
+
+	/**
+	 * Step-by-step Google Cloud checklist for Service Account JSON mode.
+	 * Also shows the saved service account email with a copy button.
+	 *
+	 * @param bool $open Show the checklist expanded.
 	 * @return void
 	 */
-	private function render_oauth_help_steps() {
+	private function render_service_account_help_steps( $open = false ) {
+		$settings = WPSUS_Settings::get_settings();
+		$email    = WPSUS_Settings::get_service_account_email( $settings );
+		$links    = $this->google_cloud_links();
 		?>
-		<details class="wpsus-oauth-help">
-			<summary><?php esc_html_e( 'How to get the Client ID and Client Secret', 'wp-sheets-universal-sync' ); ?></summary>
+		<details class="wpsus-oauth-help"<?php echo $open ? ' open' : ''; ?>>
+			<summary><?php esc_html_e( 'Google Cloud checklist: Service Account JSON (6 steps)', 'wp-sheets-universal-sync' ); ?></summary>
+			<ol>
+				<li>
+					<?php
+					echo wp_kses_post(
+						sprintf(
+							/* translators: %s: Google Sheets API link. */
+							__( 'Open %s and click Enable.', 'wp-sheets-universal-sync' ),
+							'<a href="' . esc_url( $links['sheets_api'] ) . '" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Google Sheets API', 'wp-sheets-universal-sync' ) . '</a>'
+						)
+					);
+					?>
+				</li>
+				<li>
+					<?php
+					echo wp_kses_post(
+						sprintf(
+							/* translators: %s: Google Drive API link. */
+							__( 'Optional: open %s and click Enable. The spreadsheet picker list needs it.', 'wp-sheets-universal-sync' ),
+							'<a href="' . esc_url( $links['drive_api'] ) . '" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Google Drive API', 'wp-sheets-universal-sync' ) . '</a>'
+						)
+					);
+					?>
+				</li>
+				<li>
+					<?php
+					echo wp_kses_post(
+						sprintf(
+							/* translators: %s: Google Cloud service accounts link. */
+							__( 'Open %s → Create service account. Give it a name, click Create and continue, then Done. You do not need to add a role.', 'wp-sheets-universal-sync' ),
+							'<a href="' . esc_url( $links['service_accounts'] ) . '" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Service Accounts', 'wp-sheets-universal-sync' ) . '</a>'
+						)
+					);
+					?>
+				</li>
+				<li><?php esc_html_e( 'Open the new service account → Keys → Add key → Create new key → JSON → Create. The key file downloads to your computer.', 'wp-sheets-universal-sync' ); ?></li>
+				<li><?php esc_html_e( 'Paste the whole JSON file in the field above and save. The plugin shows the service account email below so you can copy it.', 'wp-sheets-universal-sync' ); ?></li>
+				<li><?php esc_html_e( 'Open your Google Sheet → Share → paste the service account email → Editor → Send.', 'wp-sheets-universal-sync' ); ?></li>
+			</ol>
+			<?php if ( '' !== $email ) : ?>
+				<div class="wpsus-tip">
+					<?php $this->icon( 'check' ); ?>
+					<span><?php esc_html_e( 'Share your target sheets with this service account email as Editor:', 'wp-sheets-universal-sync' ); ?></span>
+				</div>
+				<div class="wpsus-code">
+					<button type="button" class="wpsus-btn wpsus-btn--soft wpsus-btn--sm wpsus-copy" data-target="wpsus-sa-email"><?php esc_html_e( 'Copy email', 'wp-sheets-universal-sync' ); ?></button>
+					<pre id="wpsus-sa-email"><?php echo esc_html( $email ); ?></pre>
+				</div>
+			<?php endif; ?>
+			<div class="wpsus-tip">
+				<?php $this->icon( 'shield' ); ?>
+				<span><?php esc_html_e( 'Service accounts skip app verification and the "Google hasn\'t verified this app" screen. The key stays on your site and goes only to Google.', 'wp-sheets-universal-sync' ); ?></span>
+			</div>
+		</details>
+		<?php
+	}
+
+	/**
+	 * Setup instructions for the Google Cloud OAuth client.
+	 *
+	 * @param string $code_id Element ID for the redirect URI code block.
+	 * @param bool   $open    Show the checklist expanded.
+	 * @return void
+	 */
+	private function render_oauth_help_steps( $code_id = 'wpsus-oauth-redirect', $open = false ) {
+		$links = $this->google_cloud_links();
+		?>
+		<details class="wpsus-oauth-help"<?php echo $open ? ' open' : ''; ?>>
+			<summary><?php esc_html_e( 'Google Cloud checklist: how to get the Client ID and Client Secret', 'wp-sheets-universal-sync' ); ?></summary>
 			<?php $this->render_oauth_https_warning(); ?>
 			<ol>
 				<li><?php esc_html_e( 'Open console.cloud.google.com and select your project.', 'wp-sheets-universal-sync' ); ?></li>
-				<li><?php esc_html_e( 'Go to APIs & Services → Library, search "Google Sheets API", and click Enable.', 'wp-sheets-universal-sync' ); ?></li>
-				<li><?php esc_html_e( 'Go to APIs & Services → OAuth consent screen. Pick External (or Internal for Workspace). Add your Google account as a test user while the app is in Testing.', 'wp-sheets-universal-sync' ); ?></li>
-				<li><?php esc_html_e( 'Go to APIs & Services → Credentials → Create credentials → OAuth client ID. Choose "Web application".', 'wp-sheets-universal-sync' ); ?></li>
+				<li>
+					<?php
+					echo wp_kses_post(
+						sprintf(
+							/* translators: %s: Google Sheets API link. */
+							__( 'Open %s and click Enable.', 'wp-sheets-universal-sync' ),
+							'<a href="' . esc_url( $links['sheets_api'] ) . '" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Google Sheets API', 'wp-sheets-universal-sync' ) . '</a>'
+						)
+					);
+					?>
+				</li>
+				<li>
+					<?php
+					echo wp_kses_post(
+						sprintf(
+							/* translators: %s: Google Drive API link. */
+							__( 'Optional: open %s and click Enable. The spreadsheet picker list needs it.', 'wp-sheets-universal-sync' ),
+							'<a href="' . esc_url( $links['drive_api'] ) . '" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Google Drive API', 'wp-sheets-universal-sync' ) . '</a>'
+						)
+					);
+					?>
+				</li>
+				<li>
+					<?php
+					echo wp_kses_post(
+						sprintf(
+							/* translators: %s: OAuth consent screen link. */
+							__( 'Open %s. Pick External (or Internal for Workspace). Add your Google account as a test user while the app is in Testing.', 'wp-sheets-universal-sync' ),
+							'<a href="' . esc_url( $links['consent'] ) . '" target="_blank" rel="noopener noreferrer">' . esc_html__( 'OAuth consent screen', 'wp-sheets-universal-sync' ) . '</a>'
+						)
+					);
+					?>
+				</li>
+				<li>
+					<?php
+					echo wp_kses_post(
+						sprintf(
+							/* translators: %s: Google Cloud credentials link. */
+							__( 'Open %s → Create credentials → OAuth client ID → Web application.', 'wp-sheets-universal-sync' ),
+							'<a href="' . esc_url( $links['credentials'] ) . '" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Credentials', 'wp-sheets-universal-sync' ) . '</a>'
+						)
+					);
+					?>
+				</li>
 				<li>
 					<?php esc_html_e( 'Add this Authorized redirect URI:', 'wp-sheets-universal-sync' ); ?>
 					<div class="wpsus-code">
-						<button type="button" class="wpsus-btn wpsus-btn--soft wpsus-btn--sm wpsus-copy" data-target="wpsus-oauth-redirect"><?php esc_html_e( 'Copy URI', 'wp-sheets-universal-sync' ); ?></button>
-						<pre id="wpsus-oauth-redirect"><?php echo esc_html( WPSUS_Google_OAuth::redirect_uri() ); ?></pre>
+						<button type="button" class="wpsus-btn wpsus-btn--soft wpsus-btn--sm wpsus-copy" data-target="<?php echo esc_attr( $code_id ); ?>"><?php esc_html_e( 'Copy URI', 'wp-sheets-universal-sync' ); ?></button>
+						<pre id="<?php echo esc_attr( $code_id ); ?>"><?php echo esc_html( WPSUS_Google_OAuth::redirect_uri() ); ?></pre>
 					</div>
 				</li>
 				<li><?php esc_html_e( 'Copy the Client ID and Client Secret into the fields above.', 'wp-sheets-universal-sync' ); ?></li>
@@ -706,6 +897,57 @@ class WPSUS_Admin_UI {
 				<span><?php esc_html_e( 'Testing apps expire refresh tokens after 7 days. Publish the OAuth app to Production for a lasting connection.', 'wp-sheets-universal-sync' ); ?></span>
 			</div>
 		</details>
+		<?php
+	}
+
+	/**
+	 * Settings card: Google Cloud setup checklists for every connection mode.
+	 *
+	 * @return void
+	 */
+	private function render_cloud_checklist_card() {
+		$settings = WPSUS_Settings::get_settings();
+		$mode     = (string) $settings['connection_mode'];
+		$links    = $this->google_cloud_links();
+		?>
+		<div class="wpsus-card" id="wpsus-cloud-checklist">
+			<div class="wpsus-card__head">
+				<div>
+					<h2><?php esc_html_e( 'Google Cloud Setup Checklist', 'wp-sheets-universal-sync' ); ?></h2>
+					<p><?php esc_html_e( 'Use the checklist for your connection mode. Each step opens the exact Google Cloud page.', 'wp-sheets-universal-sync' ); ?></p>
+				</div>
+			</div>
+			<?php $this->render_service_account_help_steps( 'service_account' === $mode ); ?>
+			<?php $this->render_oauth_help_steps( 'wpsus-cloud-oauth-uri', 'oauth' === $mode ); ?>
+			<details class="wpsus-oauth-help"<?php echo 'webhook' === $mode ? ' open' : ''; ?>>
+				<summary><?php esc_html_e( 'Google Cloud checklist: Apps Script Webhook (3 steps)', 'wp-sheets-universal-sync' ); ?></summary>
+				<ol>
+					<li>
+						<?php
+						echo wp_kses_post(
+							sprintf(
+								/* translators: %s: Google Apps Script link. */
+								__( 'Open %s and click New project.', 'wp-sheets-universal-sync' ),
+								'<a href="' . esc_url( $links['apps_script'] ) . '" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Google Apps Script', 'wp-sheets-universal-sync' ) . '</a>'
+							)
+						);
+						?>
+					</li>
+					<li>
+						<?php
+						echo wp_kses_post(
+							sprintf(
+								/* translators: %s: Help page link. */
+								__( 'Open the %s → Mode A and copy the ready script. Paste it in Code.gs, then click Deploy → New deployment → Web app. Use "Execute as: Me" and "Who has access: Anyone".', 'wp-sheets-universal-sync' ),
+								'<a href="' . esc_url( $this->page_url( WPSUS_Settings::HELP_SLUG ) ) . '">' . esc_html__( 'Help page', 'wp-sheets-universal-sync' ) . '</a>'
+							)
+						);
+						?>
+					</li>
+					<li><?php esc_html_e( 'Copy the Web App URL (ends with /exec) into the Apps Script Web App URL field above and save. Share your sheet with the Google account that deployed the script (Editor).', 'wp-sheets-universal-sync' ); ?></li>
+				</ol>
+			</details>
+		</div>
 		<?php
 	}
 
@@ -1281,18 +1523,27 @@ class WPSUS_Admin_UI {
 		$sheet_id  = isset( $rule['spreadsheet_id'] ) ? (string) $rule['spreadsheet_id'] : '';
 		$sheet     = isset( $rule['sheet_name'] ) ? (string) $rule['sheet_name'] : '';
 		$mapping   = isset( $rule['mapping'] ) && is_array( $rule['mapping'] ) ? $rule['mapping'] : array();
+		$lookup    = array_key_exists( 'lookup_column', $rule ) ? (string) $rule['lookup_column'] : '_wpsus_id';
 		$base_name = 'wpsus_rules[rules][' . $index . ']';
 		// One blank mapping row is rendered when the rule has no mapping yet.
 		$next_map = empty( $mapping ) ? 1 : count( $mapping );
+		$choices  = $this->manager->get_rule_provider_choices();
+		$rule_no  = is_numeric( $index ) ? (int) $index + 1 : 1;
+		$summary  = array(
+			( '' !== $provider && isset( $choices[ $provider ] ) ) ? $choices[ $provider ] : __( 'No provider', 'wp-sheets-universal-sync' ),
+			( '' === $form_id || '*' === $form_id ) ? __( 'All forms', 'wp-sheets-universal-sync' ) : $form_id,
+			'' !== $sheet ? $sheet : __( 'No tab', 'wp-sheets-universal-sync' ),
+		);
 		?>
 		<div class="wpsus-rule" data-rule-index="<?php echo esc_attr( (string) $index ); ?>">
 			<div class="wpsus-rule__head">
-				<span class="wpsus-rule__badge"><?php $this->icon( 'list' ); ?><?php esc_html_e( 'Rule', 'wp-sheets-universal-sync' ); ?></span>
+				<span class="wpsus-rule__badge"><?php $this->icon( 'list' ); ?><?php esc_html_e( 'Rule', 'wp-sheets-universal-sync' ); ?> <span class="wpsus-rule__num"><?php echo esc_html( (string) $rule_no ); ?></span></span>
 				<label class="wpsus-switch">
 					<input type="checkbox" name="<?php echo esc_attr( $base_name ); ?>[enabled]" value="1" <?php checked( ! empty( $rule['enabled'] ) ); ?> />
 					<span class="wpsus-switch__track" aria-hidden="true"></span>
 					<span><?php esc_html_e( 'Enabled', 'wp-sheets-universal-sync' ); ?></span>
 				</label>
+				<span class="wpsus-rule__summary"><?php echo esc_html( implode( ' · ', $summary ) ); ?></span>
 				<button type="button" class="wpsus-remove-rule" aria-label="<?php esc_attr_e( 'Remove rule', 'wp-sheets-universal-sync' ); ?>"><?php esc_html_e( 'Remove rule', 'wp-sheets-universal-sync' ); ?></button>
 			</div>
 
@@ -1318,13 +1569,25 @@ class WPSUS_Admin_UI {
 
 				<label>
 					<span><?php esc_html_e( 'Google Spreadsheet ID', 'wp-sheets-universal-sync' ); ?></span>
-					<input type="text" class="code" name="<?php echo esc_attr( $base_name ); ?>[spreadsheet_id]" value="<?php echo esc_attr( $sheet_id ); ?>" />
+					<input type="text" class="code wpsus-spreadsheet-id-input" name="<?php echo esc_attr( $base_name ); ?>[spreadsheet_id]" value="<?php echo esc_attr( $sheet_id ); ?>" />
+					<select class="wpsus-spreadsheet-picker" aria-label="<?php esc_attr_e( 'Pick a spreadsheet from your Google account', 'wp-sheets-universal-sync' ); ?>">
+						<option value=""><?php esc_html_e( '— Pick a spreadsheet —', 'wp-sheets-universal-sync' ); ?></option>
+					</select>
+					<small class="description"><?php esc_html_e( 'Pick from your Google account list or paste the ID from the sheet URL. The box above stays editable.', 'wp-sheets-universal-sync' ); ?></small>
 				</label>
 
 				<label>
 					<span><?php esc_html_e( 'Sheet / Tab name', 'wp-sheets-universal-sync' ); ?></span>
-					<input type="text" name="<?php echo esc_attr( $base_name ); ?>[sheet_name]" value="<?php echo esc_attr( $sheet ); ?>" placeholder="Sheet1" />
-					<small class="description"><?php esc_html_e( 'Use {form_title} and {form_id} to make one tab for each form. For example: {form_title} ({form_id}) gives admission-form (2faaceed).', 'wp-sheets-universal-sync' ); ?></small>
+					<input type="text" class="wpsus-sheet-name-input" name="<?php echo esc_attr( $base_name ); ?>[sheet_name]" value="<?php echo esc_attr( $sheet ); ?>" placeholder="Sheet1" />
+					<select class="wpsus-tab-picker" aria-label="<?php esc_attr_e( 'Pick a tab from the spreadsheet', 'wp-sheets-universal-sync' ); ?>">
+						<option value=""><?php esc_html_e( '— Pick a tab —', 'wp-sheets-universal-sync' ); ?></option>
+					</select>
+					<small class="description"><?php esc_html_e( 'Pick a tab from the list or type it above. Use {form_title} and {form_id} to make one tab for each form. For example: {form_title} ({form_id}) gives admission-form (2faaceed).', 'wp-sheets-universal-sync' ); ?></small>
+				</label>
+				<label>
+					<span><?php esc_html_e( 'Lookup column (row update, delete and duplicate protection)', 'wp-sheets-universal-sync' ); ?></span>
+					<input type="text" name="<?php echo esc_attr( $base_name ); ?>[lookup_column]" value="<?php echo esc_attr( $lookup ); ?>" placeholder="_wpsus_id" />
+					<small class="description"><?php esc_html_e( 'OAuth and Service Account modes only. The plugin writes a row key in this column, updates the same row on resend or entry edit, and deletes the row on entry delete. Leave blank to always append. The column header is added for you.', 'wp-sheets-universal-sync' ); ?></small>
 				</label>
 			</div>
 
@@ -1451,10 +1714,12 @@ class WPSUS_Admin_UI {
 					<div class="wpsus-form-actions">
 						<?php submit_button( __( 'Save Connection Settings', 'wp-sheets-universal-sync' ), 'primary wpsus-wpbutton', 'submit', false ); ?>
 					</div>
-				</form>
-			</div>
+									</form>
+				</div>
 
-			<?php $this->render_oauth_card(); ?>
+				<?php $this->render_cloud_checklist_card(); ?>
+
+				<?php $this->render_oauth_card(); ?>
 
 			<?php $this->render_create_card( $first_test_id ); ?>
 
@@ -1766,22 +2031,82 @@ class WPSUS_Admin_UI {
 				</details>
 
 				<details class="wpsus-help">
-					<summary><?php esc_html_e( 'Mode B: Service Account JSON (direct Google Sheets API)', 'wp-sheets-universal-sync' ); ?></summary>
+					<summary><?php esc_html_e( 'Mode B: Service Account JSON (quick start)', 'wp-sheets-universal-sync' ); ?></summary>
 					<ol>
-						<li><?php esc_html_e( 'Open console.cloud.google.com and select your project.', 'wp-sheets-universal-sync' ); ?></li>
-						<li><?php esc_html_e( 'Go to APIs & Services → Library, search "Google Sheets API", and click Enable.', 'wp-sheets-universal-sync' ); ?></li>
-						<li><?php esc_html_e( 'Go to IAM & Admin → Service Accounts, create a service account, then open it: Keys → Add key → Create new key → JSON.', 'wp-sheets-universal-sync' ); ?></li>
+						<li>
+							<?php
+							echo wp_kses_post(
+								sprintf(
+									/* translators: %s: Google Sheets API link. */
+									__( 'Open %s and click Enable.', 'wp-sheets-universal-sync' ),
+									'<a href="https://console.cloud.google.com/apis/library/sheets.googleapis.com" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Google Sheets API', 'wp-sheets-universal-sync' ) . '</a>'
+								)
+							);
+							?>
+						</li>
+						<li>
+							<?php
+							echo wp_kses_post(
+								sprintf(
+									/* translators: %s: Google Drive API link. */
+									__( 'Optional: open %s and click Enable. The spreadsheet picker list needs it.', 'wp-sheets-universal-sync' ),
+									'<a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Google Drive API', 'wp-sheets-universal-sync' ) . '</a>'
+								)
+							);
+							?>
+						</li>
+						<li>
+							<?php
+							echo wp_kses_post(
+								sprintf(
+									/* translators: %s: Google Cloud service accounts link. */
+									__( 'Open %s → Create service account. Open it: Keys → Add key → Create new key → JSON.', 'wp-sheets-universal-sync' ),
+									'<a href="https://console.cloud.google.com/iam-admin/serviceaccounts" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Service Accounts', 'wp-sheets-universal-sync' ) . '</a>'
+								)
+							);
+							?>
+						</li>
+						<li><?php esc_html_e( 'Paste the whole JSON in Settings, choose "Service Account JSON", and save. The plugin then shows the service account email with a copy button.', 'wp-sheets-universal-sync' ); ?></li>
 						<li><?php esc_html_e( 'Open your Google Sheet, click Share, and add the service account email (client_email in the JSON) as Editor.', 'wp-sheets-universal-sync' ); ?></li>
-						<li><?php esc_html_e( 'Paste the whole JSON in Settings, choose "Service Account JSON", and save.', 'wp-sheets-universal-sync' ); ?></li>
 					</ol>
 				</details>
 
 				<details class="wpsus-help">
 					<summary><?php esc_html_e( 'Mode C: Google account (OAuth 2.0 — direct connect)', 'wp-sheets-universal-sync' ); ?></summary>
 					<ol>
-						<li><?php esc_html_e( 'Open console.cloud.google.com, create or pick a project, and enable the Google Sheets API.', 'wp-sheets-universal-sync' ); ?></li>
-						<li><?php esc_html_e( 'Open APIs & Services → OAuth consent screen. Choose External (or Internal), and add your Google account as a test user while the app is in Testing.', 'wp-sheets-universal-sync' ); ?></li>
-						<li><?php esc_html_e( 'Open APIs & Services → Credentials → Create credentials → OAuth client ID → Web application.', 'wp-sheets-universal-sync' ); ?></li>
+						<li>
+							<?php
+							echo wp_kses_post(
+								sprintf(
+									/* translators: %s: Google Sheets API link. */
+									__( 'Open %s and click Enable.', 'wp-sheets-universal-sync' ),
+									'<a href="https://console.cloud.google.com/apis/library/sheets.googleapis.com" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Google Sheets API', 'wp-sheets-universal-sync' ) . '</a>'
+								)
+							);
+							?>
+						</li>
+						<li>
+							<?php
+							echo wp_kses_post(
+								sprintf(
+									/* translators: %s: OAuth consent screen link. */
+									__( 'Open %s. Choose External (or Internal), and add your Google account as a test user while the app is in Testing.', 'wp-sheets-universal-sync' ),
+									'<a href="https://console.cloud.google.com/apis/credentials/consent" target="_blank" rel="noopener noreferrer">' . esc_html__( 'OAuth consent screen', 'wp-sheets-universal-sync' ) . '</a>'
+								)
+							);
+							?>
+						</li>
+						<li>
+							<?php
+							echo wp_kses_post(
+								sprintf(
+									/* translators: %s: Google Cloud credentials link. */
+									__( 'Open %s → Create credentials → OAuth client ID → Web application.', 'wp-sheets-universal-sync' ),
+									'<a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Credentials', 'wp-sheets-universal-sync' ) . '</a>'
+								)
+							);
+							?>
+						</li>
 						<li>
 							<?php esc_html_e( 'Add this Authorized redirect URI:', 'wp-sheets-universal-sync' ); ?>
 							<div class="wpsus-code">
@@ -1871,6 +2196,18 @@ class WPSUS_Admin_UI {
 		$offset   = ( $paged - 1 ) * $per_page;
 		$logs     = $total > 0 ? WPSUS_Sync_Log::get_logs( $per_page, $filter, $status, $search, $offset ) : array();
 		$counts   = WPSUS_Sync_Log::count_by_source();
+
+		/**
+		 * Queue rows that can be resent from this page (failed sheet rows that are
+		 * still in the retry queue). One query for the whole page.
+		 */
+		$queue_ids = array();
+		foreach ( $logs as $log_row ) {
+			if ( isset( $log_row->queue_id ) && absint( $log_row->queue_id ) > 0 && isset( $log_row->status ) && 'failed' === (string) $log_row->status ) {
+				$queue_ids[] = absint( $log_row->queue_id );
+			}
+		}
+		$queue_statuses = ! empty( $queue_ids ) ? WPSUS_Retry_Queue::get_statuses( $queue_ids ) : array();
 		$notice   = isset( $_GET['wpsus_notice'] ) ? sanitize_key( wp_unslash( $_GET['wpsus_notice'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display only.
 		$base     = $this->page_url( WPSUS_Settings::LOGS_SLUG );
 
@@ -1909,7 +2246,16 @@ class WPSUS_Admin_UI {
 			<?php $this->render_topbar( WPSUS_Settings::LOGS_SLUG ); ?>
 			<?php $this->page_head( __( 'Sync Logs', 'wp-sheets-universal-sync' ), __( 'Errors from Google Sheets, forms, Email / SMTP, the plugin, AI, security and WordPress.', 'wp-sheets-universal-sync' ) ); ?>
 
-			<?php if ( 'logs_cleared' === $notice ) : ?>
+			<?php if ( 'resend' === $notice ) : ?>
+				<?php
+				$resend_notice = get_transient( 'wpsus_resend_msg_' . get_current_user_id() );
+				if ( is_array( $resend_notice ) && ! empty( $resend_notice['text'] ) ) :
+					delete_transient( 'wpsus_resend_msg_' . get_current_user_id() );
+					$resend_type = ( isset( $resend_notice['type'] ) && 'success' === $resend_notice['type'] ) ? 'success' : 'error';
+					?>
+					<div class="wpsus-alert wpsus-alert--<?php echo esc_attr( $resend_type ); ?>" role="<?php echo 'success' === $resend_type ? 'status' : 'alert'; ?>"><p><?php echo esc_html( (string) $resend_notice['text'] ); ?></p></div>
+				<?php endif; ?>
+			<?php elseif ( 'logs_cleared' === $notice ) : ?>
 				<div class="wpsus-alert wpsus-alert--success" role="status"><p><?php esc_html_e( 'Logs cleared.', 'wp-sheets-universal-sync' ); ?></p></div>
 			<?php elseif ( 'logs_verified' === $notice ) : ?>
 				<?php
@@ -1958,7 +2304,7 @@ class WPSUS_Admin_UI {
 				<div class="wpsus-list-head">
 					<div>
 						<h2><?php esc_html_e( 'Log entries', 'wp-sheets-universal-sync' ); ?></h2>
-						<p><?php esc_html_e( 'Failed rows show the reason. Each row has a SHA-256 signature (HMAC) made with a secret site key. "Verify signatures" checks every saved row for changes.', 'wp-sheets-universal-sync' ); ?></p>
+						<p><?php esc_html_e( 'Failed rows show the reason. A failed sheet row is retried automatically 3 times (after 5 minutes, after 30 minutes, and after 2 hours). Click "Resend" on a failed row to try again now. Each row has a SHA-256 signature (HMAC) made with a secret site key. "Verify signatures" checks every saved row for changes.', 'wp-sheets-universal-sync' ); ?></p>
 					</div>
 					<div class="wpsus-list-actions">
 						<form method="post" action="">
@@ -2068,6 +2414,8 @@ class WPSUS_Admin_UI {
 									$msg_len    = function_exists( 'mb_strlen' ) ? mb_strlen( $log_msg ) : strlen( $log_msg );
 									$is_long    = $msg_len > 160;
 									$msg_short  = function_exists( 'mb_strimwidth' ) ? mb_strimwidth( $log_msg, 0, 160, '…' ) : substr( $log_msg, 0, 159 ) . '…';
+									$queue_id   = isset( $log->queue_id ) ? absint( $log->queue_id ) : 0;
+									$can_resend = ( 'failed' === (string) $log->status && $queue_id > 0 && isset( $queue_statuses[ $queue_id ] ) && 'done' !== $queue_statuses[ $queue_id ] );
 									?>
 									<tr>
 										<td class="wpsus-nowrap"><?php echo esc_html( get_date_from_gmt( (string) $log->created_at, 'Y-m-d H:i:s' ) ); ?></td>
@@ -2080,6 +2428,12 @@ class WPSUS_Admin_UI {
 											<span class="wpsus-status wpsus-status--<?php echo esc_attr( (string) $log->status ); ?>">
 												<?php echo esc_html( 'success' === $log->status ? __( 'Success', 'wp-sheets-universal-sync' ) : __( 'Failed', 'wp-sheets-universal-sync' ) ); ?>
 											</span>
+											<?php if ( $can_resend ) : ?>
+												<form method="post" action="" class="wpsus-resend-form">
+													<?php wp_nonce_field( 'wpsus_resend_row', 'wpsus_resend_row_nonce' ); ?>
+													<button type="submit" name="wpsus_resend_row" value="<?php echo esc_attr( (string) $queue_id ); ?>" class="wpsus-btn wpsus-btn--soft wpsus-btn--sm"><?php esc_html_e( 'Resend', 'wp-sheets-universal-sync' ); ?></button>
+												</form>
+											<?php endif; ?>
 										</td>
 										<td class="wpsus-col-provider wpsus-nowrap">
 											<?php if ( '' !== $provider ) : ?>
@@ -2423,6 +2777,10 @@ class WPSUS_Admin_UI {
 		$settings   = WPSUS_Settings::get_settings();
 		$mode       = (string) $settings['connection_mode'];
 		$mode       = in_array( $mode, array( 'webhook', 'service_account', 'oauth' ), true ) ? $mode : 'webhook';
+		// Quick start: on a fresh setup, preselect Service Account JSON.
+		if ( ! WPSUS_Settings::is_connection_ready( $settings ) && '' === trim( (string) $settings['webhook_url'] ) && '' === trim( (string) $settings['oauth_client_id'] ) ) {
+			$mode = 'service_account';
+		}
 		$connected  = WPSUS_Google_OAuth::is_connected();
 		$notice     = WPSUS_Google_OAuth::pull_notice();
 		$has_secret = '' !== trim( (string) $settings['oauth_client_secret'] );
@@ -2442,10 +2800,17 @@ class WPSUS_Admin_UI {
 			<div class="wpsus-methods" data-wpsus-methods data-wpsus-oauth-connected="<?php echo $connected ? '1' : '0'; ?>">
 				<div class="wpsus-mode-grid wpsus-mode-grid--3" role="radiogroup" aria-label="<?php esc_attr_e( 'Connection method', 'wp-sheets-universal-sync' ); ?>">
 					<label class="wpsus-mode">
+						<input type="radio" name="wpsus_settings[connection_mode]" value="service_account" <?php checked( 'service_account', $mode ); ?> />
+						<span class="wpsus-mode__body">
+							<span class="wpsus-mode__title"><?php esc_html_e( 'Service Account', 'wp-sheets-universal-sync' ); ?> <span class="wpsus-mode__badge"><?php esc_html_e( 'Quick start', 'wp-sheets-universal-sync' ); ?></span></span>
+							<span class="wpsus-mode__desc"><?php esc_html_e( 'Paste a JSON key and share the sheet with its email. No app verification screen.', 'wp-sheets-universal-sync' ); ?></span>
+						</span>
+					</label>
+					<label class="wpsus-mode">
 						<input type="radio" name="wpsus_settings[connection_mode]" value="oauth" <?php checked( 'oauth', $mode ); ?> />
 						<span class="wpsus-mode__body">
-							<span class="wpsus-mode__title"><?php esc_html_e( 'Google account', 'wp-sheets-universal-sync' ); ?> <span class="wpsus-mode__badge"><?php esc_html_e( 'Recommended', 'wp-sheets-universal-sync' ); ?></span></span>
-							<span class="wpsus-mode__desc"><?php esc_html_e( 'Sign in with Google. No key files to copy.', 'wp-sheets-universal-sync' ); ?></span>
+							<span class="wpsus-mode__title"><?php esc_html_e( 'Google account', 'wp-sheets-universal-sync' ); ?></span>
+							<span class="wpsus-mode__desc"><?php esc_html_e( 'Sign in with Google. Your site needs HTTPS.', 'wp-sheets-universal-sync' ); ?></span>
 						</span>
 					</label>
 					<label class="wpsus-mode">
@@ -2453,13 +2818,6 @@ class WPSUS_Admin_UI {
 						<span class="wpsus-mode__body">
 							<span class="wpsus-mode__title"><?php esc_html_e( 'Apps Script Webhook', 'wp-sheets-universal-sync' ); ?></span>
 							<span class="wpsus-mode__desc"><?php esc_html_e( 'Paste a Google Apps Script Web App URL.', 'wp-sheets-universal-sync' ); ?></span>
-						</span>
-					</label>
-					<label class="wpsus-mode">
-						<input type="radio" name="wpsus_settings[connection_mode]" value="service_account" <?php checked( 'service_account', $mode ); ?> />
-						<span class="wpsus-mode__body">
-							<span class="wpsus-mode__title"><?php esc_html_e( 'Service Account', 'wp-sheets-universal-sync' ); ?></span>
-							<span class="wpsus-mode__desc"><?php esc_html_e( 'Paste a JSON key and share the sheet with its email.', 'wp-sheets-universal-sync' ); ?></span>
 						</span>
 					</label>
 				</div>
@@ -2483,7 +2841,7 @@ class WPSUS_Admin_UI {
 						<div class="wpsus-method-actions">
 							<button type="submit" name="wpsus_wizard_oauth_connect" value="1" class="wpsus-btn wpsus-btn--primary"><?php esc_html_e( 'Connect with Google', 'wp-sheets-universal-sync' ); ?> &rarr;</button>
 						</div>
-						<?php $this->render_oauth_help_steps(); ?>
+						<?php $this->render_oauth_help_steps( 'wpsus-wiz-oauth-redirect', true ); ?>
 					<?php endif; ?>
 				</div>
 
@@ -2497,8 +2855,8 @@ class WPSUS_Admin_UI {
 				</div>
 
 				<div class="wpsus-method-panel" data-panel="service_account" <?php echo 'service_account' === $mode ? '' : 'hidden'; ?>>
-					<h2 class="wpsus-method-panel__title"><?php esc_html_e( 'Service Account JSON', 'wp-sheets-universal-sync' ); ?></h2>
-					<p class="wpsus-method-lead"><?php esc_html_e( 'Paste the full JSON key file. Share each target sheet with the client_email in the JSON (Editor access).', 'wp-sheets-universal-sync' ); ?></p>
+					<h2 class="wpsus-method-panel__title"><?php esc_html_e( 'Service Account JSON (quick start)', 'wp-sheets-universal-sync' ); ?></h2>
+					<p class="wpsus-method-lead"><?php esc_html_e( 'Paste the full JSON key file. After you save, the plugin shows the service account email: share each target sheet with that email as Editor.', 'wp-sheets-universal-sync' ); ?></p>
 					<div class="wpsus-field">
 						<label for="wpsus-wiz-json"><?php esc_html_e( 'Service Account JSON key', 'wp-sheets-universal-sync' ); ?></label>
 						<textarea id="wpsus-wiz-json" class="code" rows="5" name="wpsus_settings[service_account_json]" autocomplete="off" spellcheck="false" placeholder="<?php echo $has_json ? esc_attr__( 'A Service Account JSON is saved. Leave blank to keep it, or paste a new JSON to replace it.', 'wp-sheets-universal-sync' ) : esc_attr( '{"type":"service_account", ...}', 'wp-sheets-universal-sync' ); ?>"></textarea>
@@ -2506,6 +2864,7 @@ class WPSUS_Admin_UI {
 							<p class="description"><?php esc_html_e( 'The saved JSON key is hidden and not printed on this page.', 'wp-sheets-universal-sync' ); ?></p>
 						<?php endif; ?>
 					</div>
+					<?php $this->render_service_account_help_steps( true ); ?>
 				</div>
 			</div>
 
@@ -2658,6 +3017,11 @@ class WPSUS_Admin_UI {
 				<label>
 					<span><?php esc_html_e( 'Sheet / Tab name', 'wp-sheets-universal-sync' ); ?></span>
 					<input type="text" name="<?php echo esc_attr( $base ); ?>[sheet_name]" value="<?php echo esc_attr( $first_tab ); ?>" placeholder="Sheet1" />
+				</label>
+				<label>
+					<span><?php esc_html_e( 'Lookup column (optional)', 'wp-sheets-universal-sync' ); ?></span>
+					<input type="text" name="<?php echo esc_attr( $base ); ?>[lookup_column]" value="_wpsus_id" placeholder="_wpsus_id" />
+					<small class="description"><?php esc_html_e( 'Adds a row key column. The plugin updates the same row on resend and entry edit, deletes it on entry delete, and never appends a duplicate. Leave blank to only append. OAuth and Service Account modes only.', 'wp-sheets-universal-sync' ); ?></small>
 				</label>
 			</div>
 

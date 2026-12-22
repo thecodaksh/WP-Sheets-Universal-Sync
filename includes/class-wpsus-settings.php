@@ -62,6 +62,8 @@ class WPSUS_Settings {
 			'service_account_json' => '',
 			'oauth_client_id'      => '',
 			'oauth_client_secret'  => '',
+			'email_alerts'         => 0,
+			'alert_email'          => '',
 		);
 	}
 
@@ -112,6 +114,41 @@ class WPSUS_Settings {
 			return WPSUS_Google_OAuth::is_connected();
 		}
 		return '' !== trim( (string) $settings['webhook_url'] );
+	}
+
+	/**
+	 * Lookup column of a rule. Rules saved before 1.9.0 have no lookup_column
+	 * key; they use the default "_wpsus_id" column. An empty string turns it off.
+	 *
+	 * @param array $rule Rule settings.
+	 * @return string
+	 */
+	public static function rule_lookup_column( array $rule ) {
+		if ( ! array_key_exists( 'lookup_column', $rule ) ) {
+			return '_wpsus_id';
+		}
+		return trim( (string) $rule['lookup_column'] );
+	}
+
+	/**
+	 * Service account email (client_email) from the saved JSON key, if valid.
+	 *
+	 * @param array|null $settings Optional settings.
+	 * @return string
+	 */
+	public static function get_service_account_email( $settings = null ) {
+		if ( null === $settings ) {
+			$settings = self::get_settings();
+		}
+		$json = isset( $settings['service_account_json'] ) ? trim( (string) $settings['service_account_json'] ) : '';
+		if ( '' === $json ) {
+			return '';
+		}
+		$decoded = json_decode( $json, true );
+		if ( ! is_array( $decoded ) || empty( $decoded['client_email'] ) || ! is_email( (string) $decoded['client_email'] ) ) {
+			return '';
+		}
+		return (string) $decoded['client_email'];
 	}
 
 	/**
@@ -169,6 +206,29 @@ class WPSUS_Settings {
 			array( $this, 'render_service_account_field' ),
 			self::PAGE_SLUG,
 			'wpsus_connection_section'
+		);
+
+		add_settings_section(
+			'wpsus_alerts_section',
+			__( 'Failure Alerts', 'wp-sheets-universal-sync' ),
+			array( $this, 'render_alerts_section' ),
+			self::PAGE_SLUG
+		);
+
+		add_settings_field(
+			'email_alerts',
+			__( 'Email alerts', 'wp-sheets-universal-sync' ),
+			array( $this, 'render_email_alerts_field' ),
+			self::PAGE_SLUG,
+			'wpsus_alerts_section'
+		);
+
+		add_settings_field(
+			'alert_email',
+			__( 'Alert email', 'wp-sheets-universal-sync' ),
+			array( $this, 'render_alert_email_field' ),
+			self::PAGE_SLUG,
+			'wpsus_alerts_section'
 		);
 	}
 
@@ -243,12 +303,24 @@ class WPSUS_Settings {
 			}
 		}
 
+		$email_alerts = ! empty( $input['email_alerts'] ) ? 1 : 0;
+
+		$previous_alert_email = isset( $previous['alert_email'] ) ? (string) $previous['alert_email'] : '';
+		$alert_email_input    = isset( $input['alert_email'] ) ? trim( (string) $input['alert_email'] ) : '';
+		$alert_email          = '' !== $alert_email_input ? sanitize_email( $alert_email_input ) : '';
+		if ( '' !== $alert_email_input && ! is_email( $alert_email ) ) {
+			add_settings_error( self::OPTION, 'wpsus_alert_email', __( 'The alert email address is not valid. The previous value was kept.', 'wp-sheets-universal-sync' ) );
+			$alert_email = $previous_alert_email;
+		}
+
 		return array(
 			'connection_mode'      => $mode,
 			'webhook_url'          => $webhook_url,
 			'service_account_json' => $json,
 			'oauth_client_id'      => $oauth_client_id,
 			'oauth_client_secret'  => $oauth_client_secret,
+			'email_alerts'         => $email_alerts,
+			'alert_email'          => $alert_email,
 		);
 	}
 
@@ -258,7 +330,7 @@ class WPSUS_Settings {
 	 * @return void
 	 */
 	public function render_connection_section() {
-		echo '<p>' . esc_html__( 'Choose one mode. The plugin uses only the selected mode. Use the Google account (OAuth 2.0) card below for one-click connect. The Apps Script webhook and Service Account JSON stay available as manual modes.', 'wp-sheets-universal-sync' ) . '</p>';
+		echo '<p>' . esc_html__( 'Choose one mode. The plugin uses only the selected mode. Service Account JSON is the quick start: it skips app verification. Use the Google account (OAuth 2.0) card below for one-click connect with your own OAuth client. Open the Google Cloud Setup Checklist below for step-by-step links.', 'wp-sheets-universal-sync' ) . '</p>';
 	}
 
 	/**
@@ -272,18 +344,18 @@ class WPSUS_Settings {
 		?>
 		<fieldset class="wpsus-radio-list">
 			<label>
+				<input type="radio" name="<?php echo esc_attr( self::OPTION ); ?>[connection_mode]" value="service_account" <?php checked( 'service_account', $mode ); ?> />
+				<?php esc_html_e( 'Service Account JSON (quick start — no app verification)', 'wp-sheets-universal-sync' ); ?>
+			</label>
+			<br />
+			<label>
 				<input type="radio" name="<?php echo esc_attr( self::OPTION ); ?>[connection_mode]" value="oauth" <?php checked( 'oauth', $mode ); ?> />
 				<?php esc_html_e( 'Google account (OAuth 2.0) — connect with the Google Account card below', 'wp-sheets-universal-sync' ); ?>
 			</label>
 			<br />
 			<label>
 				<input type="radio" name="<?php echo esc_attr( self::OPTION ); ?>[connection_mode]" value="webhook" <?php checked( 'webhook', $mode ); ?> />
-				<?php esc_html_e( 'Google Apps Script Webhook URL (quick setup)', 'wp-sheets-universal-sync' ); ?>
-			</label>
-			<br />
-			<label>
-				<input type="radio" name="<?php echo esc_attr( self::OPTION ); ?>[connection_mode]" value="service_account" <?php checked( 'service_account', $mode ); ?> />
-				<?php esc_html_e( 'Google Sheets API v4 with Service Account JSON (direct)', 'wp-sheets-universal-sync' ); ?>
+				<?php esc_html_e( 'Google Apps Script Webhook URL', 'wp-sheets-universal-sync' ); ?>
 			</label>
 		</fieldset>
 		<?php
@@ -313,6 +385,16 @@ class WPSUS_Settings {
 		?>
 		<textarea class="large-text code" rows="8" name="<?php echo esc_attr( self::OPTION ); ?>[service_account_json]" autocomplete="off" spellcheck="false" placeholder="<?php echo $has_json ? esc_attr__( 'A Service Account JSON is saved. Leave blank to keep it, or paste a new JSON to replace it.', 'wp-sheets-universal-sync' ) : esc_attr( '{"type":"service_account", ...}', 'wp-sheets-universal-sync' ); ?>"></textarea>
 		<p class="description"><?php esc_html_e( 'Paste the full JSON key file of a Google Cloud service account. Share each target spreadsheet with the service account email (Editor access). Keep this key private. The saved key is hidden and not printed on this page.', 'wp-sheets-universal-sync' ); ?></p>
+		<?php
+		$service_email = self::get_service_account_email( $settings );
+		if ( $has_json && '' !== $service_email ) :
+			?>
+			<p class="description">
+				<?php esc_html_e( 'Service account email:', 'wp-sheets-universal-sync' ); ?>
+				<code><?php echo esc_html( $service_email ); ?></code>
+				<?php esc_html_e( '— share your target sheets with this email as Editor. Copy button is in the checklist below.', 'wp-sheets-universal-sync' ); ?>
+			</p>
+		<?php endif; ?>
 		<?php if ( $has_json ) : ?>
 			<p>
 				<label>
@@ -325,7 +407,56 @@ class WPSUS_Settings {
 	}
 
 	/**
-	 * Handle log clearing and log signature check (POST, nonce + capability checked).
+	 * Failure alerts section description.
+	 *
+	 * @return void
+	 */
+	public function render_alerts_section() {
+		echo '<p>' . esc_html__( 'Failed sheet rows are saved and retried automatically 3 times: after 5 minutes, after 30 minutes, and after 2 hours. You can also click "Resend" on a failed row in Sync Logs at any time.', 'wp-sheets-universal-sync' ) . '</p>';
+	}
+
+	/**
+	 * Email alerts checkbox.
+	 *
+	 * @return void
+	 */
+	public function render_email_alerts_field() {
+		$settings = self::get_settings();
+		?>
+		<label>
+			<input type="checkbox" name="<?php echo esc_attr( self::OPTION ); ?>[email_alerts]" value="1" <?php checked( ! empty( $settings['email_alerts'] ) ); ?> />
+			<?php esc_html_e( 'Send an email when a row fails to reach Google Sheets', 'wp-sheets-universal-sync' ); ?>
+		</label>
+		<p class="description"><?php esc_html_e( 'At most one alert email is sent per hour per site. The email shows the form, the tab, the error, and whether a retry is scheduled.', 'wp-sheets-universal-sync' ); ?></p>
+		<?php
+	}
+
+	/**
+	 * Alert email address field.
+	 *
+	 * @return void
+	 */
+	public function render_alert_email_field() {
+		$settings = self::get_settings();
+		$admin    = (string) get_option( 'admin_email' );
+		?>
+		<input type="email" class="regular-text" name="<?php echo esc_attr( self::OPTION ); ?>[alert_email]" value="<?php echo esc_attr( (string) $settings['alert_email'] ); ?>" placeholder="<?php echo esc_attr( $admin ); ?>" />
+		<p class="description">
+			<?php
+			echo esc_html(
+				sprintf(
+					/* translators: %s: site admin email address. */
+					__( 'Leave blank to use the site admin email (%s).', 'wp-sheets-universal-sync' ),
+					$admin
+				)
+			);
+			?>
+		</p>
+		<?php
+	}
+
+	/**
+	 * Handle log clearing, log signature check and failed-row resend (POST, nonce + capability checked).
 	 * Rule saving is handled by the rules page form below.
 	 *
 	 * @return void
@@ -359,6 +490,41 @@ class WPSUS_Settings {
 					array(
 						'page'         => self::LOGS_SLUG,
 						'wpsus_notice' => 'logs_cleared',
+					),
+					admin_url( 'admin.php' )
+				)
+			);
+			exit;
+		}
+
+		if ( isset( $_POST['wpsus_resend_row'] ) ) {
+			check_admin_referer( 'wpsus_resend_row', 'wpsus_resend_row_nonce' );
+			$queue_id = absint( $_POST['wpsus_resend_row'] );
+			if ( ! $queue_id ) {
+				$result = new WP_Error( 'wpsus_queue_missing', __( 'This failed row is not in the retry queue any more. Open Sync Logs and check the latest rows.', 'wp-sheets-universal-sync' ) );
+			} else {
+				$result = WPSUS_Retry_Queue::resend( $queue_id );
+			}
+
+			if ( is_wp_error( $result ) ) {
+				$notice = array(
+					'type' => 'error',
+					/* translators: %s: error message. */
+					'text' => sprintf( __( 'Resend failed: %s', 'wp-sheets-universal-sync' ), $result->get_error_message() ),
+				);
+			} else {
+				$notice = array(
+					'type' => 'success',
+					'text' => __( 'The row was sent to the sheet again. The result is in the log below.', 'wp-sheets-universal-sync' ),
+				);
+			}
+
+			set_transient( 'wpsus_resend_msg_' . get_current_user_id(), $notice, 60 );
+			wp_safe_redirect(
+				add_query_arg(
+					array(
+						'page'         => self::LOGS_SLUG,
+						'wpsus_notice' => 'resend',
 					),
 					admin_url( 'admin.php' )
 				)
@@ -424,6 +590,11 @@ class WPSUS_Settings {
 			$form_id    = substr( preg_replace( '/[^A-Za-z0-9_*, \-]/', '', $form_id ), 0, 100 );
 			$sheet_name = substr( $sheet_name, 0, 100 );
 
+			$lookup_column = isset( $rule['lookup_column'] ) ? trim( sanitize_text_field( (string) $rule['lookup_column'] ) ) : '_wpsus_id';
+			if ( strlen( $lookup_column ) > 100 ) {
+				$lookup_column = substr( $lookup_column, 0, 100 );
+			}
+
 			$mapping = array();
 			if ( ! empty( $rule['mapping'] ) && is_array( $rule['mapping'] ) ) {
 				foreach ( $rule['mapping'] as $map ) {
@@ -450,6 +621,7 @@ class WPSUS_Settings {
 				'sheet_name'          => $sheet_name,
 				'mapping'             => $mapping,
 				'auto_map'            => ! empty( $rule['auto_map'] ) ? 1 : 0,
+				'lookup_column'       => $lookup_column,
 				'auto_create_tab'     => ! empty( $rule['auto_create_tab'] ) ? 1 : 0,
 				'include_timestamp'   => ! empty( $rule['include_timestamp'] ) ? 1 : 0,
 				'include_page_url'    => ! empty( $rule['include_page_url'] ) ? 1 : 0,

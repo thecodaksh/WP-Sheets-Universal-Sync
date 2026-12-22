@@ -4,11 +4,12 @@
 
 | Option | Autoload | Shape | Purpose |
 | --- | --- | --- | --- |
-| `wpsus_settings` | yes (default add) | `{connection_mode, webhook_url, service_account_json, oauth_client_id, oauth_client_secret}` | Connection |
+| `wpsus_settings` | yes (default add) | `{connection_mode, webhook_url, service_account_json, oauth_client_id, oauth_client_secret, email_alerts, alert_email}` | Connection and failure alerts |
 | `wpsus_rules` | no | Array of rule arrays (see below) | Sync rules |
 | `wpsus_ai` | yes (default add) | `{enabled, endpoint, model, api_key}` | AI summary |
 | `wpsus_wizard` | no | `{completed: 0\|1, step: 1..6}` | Wizard state |
-| `wpsus_db_version` | no | `1.1.0` | Log table version |
+| `wpsus_db_version` | no | `1.2.0` | Log table version |
+| `wpsus_queue_db_version` | no | `1.0.0` | Retry queue table version |
 | `wpsus_log_key` | no | 64 hex chars | Log signing key (skipped when `WPSUS_LOG_KEY` is set) |
 | `wpsus_oauth` | no | `{access_token, expires_at, refresh_token, email, connected_at}` | Google OAuth tokens |
 
@@ -23,6 +24,7 @@
   'sheet_name'          => '{form_title} ({form_id})',
   'mapping'             => [ [ 'source' => 'your-name', 'target' => 'Name' ] ],
   'auto_map'            => 1,
+  'lookup_column'       => '_wpsus_id',          // '' = append only (API modes)
   'auto_create_tab'     => 0,
   'include_timestamp'   => 0,
   'include_page_url'    => 0,
@@ -36,9 +38,21 @@
 `enabled = 0`, `endpoint = https://api.openai.com/v1/chat/completions`, `model = gpt-4o-mini`, `api_key = ''`.
 AI is ready when `enabled` is set and endpoint, model, and key are non-empty. The endpoint must pass the public `https://` check.
 
+### Submission shape
+
+`form_provider`, `form_id`, `form_title`, `submitted_at` (UTC ISO), `page_url`, `fields`, `field_labels`, plus `entry_id` (form plugin entry ID, may be empty) and `row_id` (the stable row key, added before the first try and kept in the retry payload).
+
+### Row key and lookup helpers
+
+- `WPSUS_Sync_Engine::build_row_key($submission)` — `<provider>-<form_id>-<entry_id>` or a 16-char hash without an entry ID.
+- `WPSUS_Settings::rule_lookup_column($rule)` — returns the rule lookup column; `_wpsus_id` when the key is absent, empty string = off.
+- `WPSUS_Sync_Engine::process_update($provider, $submission)` — update matching rows only (never append).
+- `WPSUS_Sync_Engine::process_delete($provider, $submission)` — delete matching rows.
+
 ### Connection defaults
 
-`connection_mode = webhook`, all other fields empty.
+`connection_mode = webhook`, all other fields empty, `email_alerts = 0`, `alert_email = ''` (blank means site `admin_email`).
+The Setup Wizard shows Service Account JSON as the quick start and preselects it on a fresh setup when no connection details are saved yet.
 Connection is ready when:
 
 - `webhook`: webhook URL is non-empty.
@@ -56,17 +70,23 @@ Connection is ready when:
 | `wpsus_syslog_t_` | `WPSUS_System_Log::add()` | 60 s | System log throttle |
 | `wpsus_login_fail_t_` | `on_login_failed()` | 60 s | Failed login throttle |
 | `wpsus_wizard_err_` | Wizard handler | short | Carry wizard errors to next request |
+| `wpsus_headers_` + md5(spreadsheet ID + tab) | `get_header_row()` with cache | 600 s | Row 1 header cache for sync writes |
+| `wpsus_alert_t_` + md5(recipient) | `WPSUS_Retry_Queue::maybe_send_alert()` | 1 h | Failure alert throttle |
+| `wpsus_resend_msg_` + user ID | Resend POST handler | 60 s | Resend result notice on Sync Logs |
 
 ## Database table
 
 `{prefix}wpsus_logs` — see [07-logs-and-monitoring.md](07-logs-and-monitoring.md) for columns and indexes.
 Created on activation and checked on version change (`WPSUS_Sync_Log::maybe_upgrade()`).
 
+`{prefix}wpsus_queue` — retry queue. Columns: `id`, `provider`, `form_id`, `form_title`, `spreadsheet_id`, `sheet_name`, `payload` (JSON of `{rule, submission, op}` where `op` is `sync`, `update` or `delete`; old rows without `op` run as `sync`), `status` (`pending` / `done` / `failed`), `attempts`, `max_attempts`, `next_attempt_at` (UTC), `last_error`, `created_at`, `updated_at` (UTC).
+Created by `WPSUS_Retry_Queue::create_table()` on activation and on version change (`maybe_upgrade()`). See [07-logs-and-monitoring.md](07-logs-and-monitoring.md).
+
 ## Constants
 
 | Constant | Set where | Value |
 | --- | --- | --- |
-| `WPSUS_VERSION` | plugin main file | `1.5.1` |
+| `WPSUS_VERSION` | plugin main file | `1.9.0` |
 | `WPSUS_PLUGIN_FILE` | plugin main file | plugin main file path |
 | `WPSUS_PLUGIN_DIR` | plugin main file | plugin folder path with trailing slash |
 | `WPSUS_PLUGIN_URL` | plugin main file | plugin folder URL with trailing slash |
@@ -123,6 +143,8 @@ Writes one failed row to Sync Logs through `WPSUS_System_Log::log_external()`. T
 | `wp_ajax_wpsus_create_sheet` | `ajax_create_sheet` | Settings |
 | `wp_ajax_wpsus_columns` | `ajax_columns` | Settings |
 | `wp_ajax_wpsus_sheet_data` | `ajax_sheet_data` | Settings |
+| `wpsus_retry_event` (cron, every 5 min) | `WPSUS_Retry_Queue::process_due` | Retry queue |
+| `cron_schedules` (filter) | `WPSUS_Retry_Queue::add_schedule` | Retry queue |
 
 Form provider hooks and system log hooks are listed in [04-form-providers.md](04-form-providers.md) and [07-logs-and-monitoring.md](07-logs-and-monitoring.md).
 
@@ -147,3 +169,4 @@ Form provider hooks and system log hooks are listed in [04-form-providers.md](04
 | `WPSUS_Sync_Log` | `class-wpsus-sync-log.php` | Log table, signatures, queries, pruning |
 | `WPSUS_System_Log` | `class-wpsus-system-log.php` | Error listeners and throttling |
 | `WPSUS_AI` | `class-wpsus-ai.php` | AI settings, endpoint check, summary request |
+| `WPSUS_Retry_Queue` | `class-wpsus-retry-queue.php` | Failed-row queue, retries, Resend, failure alert emails |

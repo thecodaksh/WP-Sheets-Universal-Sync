@@ -73,8 +73,9 @@ Elementor form data is decoded with `json_decode` only. The plugin does not unse
 `uninstall.php` runs only when the plugin is deleted from the Plugins page:
 
 - Deletes options: `wpsus_settings`, `wpsus_rules`, `wpsus_ai`, `wpsus_wizard`, `wpsus_db_version`, `wpsus_log_key`, `wpsus_oauth`.
-- Deletes transients with prefixes: `wpsus_sa_token_`, `wpsus_oauth_state_`, `wpsus_oauth_notice_`, `wpsus_log_t_`, `wpsus_syslog_t_`, `wpsus_login_fail_t_`, `wpsus_wizard_err_`.
-- Drops the `{prefix}wpsus_logs` table.
+- Deletes transients with prefixes: `wpsus_sa_token_`, `wpsus_oauth_state_`, `wpsus_oauth_notice_`, `wpsus_log_t_`, `wpsus_syslog_t_`, `wpsus_login_fail_t_`, `wpsus_wizard_err_`, `wpsus_headers_`, `wpsus_alert_t_`, `wpsus_resend_msg_`.
+- Clears the `wpsus_retry_event` cron event.
+- Drops the `{prefix}wpsus_logs` and `{prefix}wpsus_queue` tables.
 - On multisite, runs for every site.
 
 ## Known limits

@@ -1,4 +1,4 @@
-/* WP Sheets Universal Sync admin UI — v1.6.0 */
+/* WP Sheets Universal Sync admin UI — v1.9.0 */
 
 .wpsus-app {
 	--wpsus-bg: #f4f6fb;
@@ -1005,6 +1005,17 @@
 	height: 15px;
 }
 
+.wpsus-rule__summary {
+	flex: 1 1 200px;
+	min-width: 0;
+	color: var(--wpsus-muted);
+	font-size: 12px;
+	line-height: 1.4;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
 .wpsus-remove-rule {
 	margin-left: auto;
 	background: none;
@@ -1864,6 +1875,11 @@
 	margin-bottom: 14px;
 }
 
+.wpsus-oauth-help a {
+	color: var(--wpsus-primary);
+	font-weight: 600;
+}
+
 .wpsus-oauth-disconnect {
 	margin: 0 0 8px;
 }
@@ -1985,6 +2001,22 @@ label .wpsus-form-picker[multiple] {
 
 label .wpsus-form-picker[multiple] option {
 	padding: 3px 4px;
+}
+
+/* Spreadsheet and tab pickers in Sync Rules. The text boxes above stay editable. */
+label .wpsus-spreadsheet-picker,
+label .wpsus-tab-picker {
+	margin-top: 6px;
+	width: 100%;
+	max-width: 100%;
+	font-weight: 400;
+}
+
+label .wpsus-spreadsheet-picker:disabled,
+label .wpsus-tab-picker:disabled {
+	color: var(--wpsus-muted);
+	background: var(--wpsus-line-soft);
+	opacity: 1;
 }
 
 /* ---------------------------------------------------------------- v1.6.0 list, table and form polish */
@@ -2192,6 +2224,14 @@ label .wpsus-form-picker[multiple] option {
 	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 	font-size: 11px;
 	cursor: help;
+}
+
+.wpsus-resend-form {
+	margin-top: 6px;
+}
+
+.wpsus-resend-form .wpsus-btn {
+	white-space: nowrap;
 }
 
 .wpsus-log-details summary {

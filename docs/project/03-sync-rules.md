@@ -14,6 +14,7 @@ Rules are managed on **Sheets Sync > Sync Rules** (`admin.php?page=wpsus-rules`)
 | Google Spreadsheet ID | `spreadsheet_id` | Must match `^[A-Za-z0-9_-]{10,200}$`. |
 | Sheet / Tab name | `sheet_name` | Plain tab name or a pattern with `{form_title}` / `{form_id}`. Max 100 chars. |
 | Auto field mapping | `auto_map` | `1` by default. In API modes: read row 1, add missing headers, align values by header. |
+| Lookup column | `lookup_column` | Default `_wpsus_id` when the key is absent (old rules and new rules). Empty string = append only. API modes only. See below. |
 | Create missing tab | `auto_create_tab` | `0` by default. Uses the resolved tab name. API modes only. |
 | Submitted At column | `include_timestamp` | Adds header `Submitted At` with UTC ISO time. |
 | Page URL column | `include_page_url` | Adds header `Page URL`. |
@@ -22,6 +23,17 @@ Rules are managed on **Sheets Sync > Sync Rules** (`admin.php?page=wpsus-rules`)
 | Field mapping | `mapping` | Up to 100 rows of `source` => `target`. |
 
 Rules that fail sanitize are dropped (bad provider, bad spreadsheet ID, empty tab name).
+
+## Spreadsheet and tab pickers
+
+Each rule has two select pickers under the text boxes:
+
+- **Spreadsheet picker** lists the spreadsheets in the connected Google account. It calls `WPSUS_Google_Sheets::list_spreadsheets()` (Google Drive API `files.list`, file metadata only, 50 newest).
+- **Tab picker** lists the tab names of the Spreadsheet ID in that rule. It calls `WPSUS_Google_Sheets::list_tabs()` (Google Sheets API, `sheets.properties.title`).
+
+Picking from a list writes the value into the text box. The text boxes stay editable, so manual input and `{form_title}` / `{form_id}` patterns still work. The pickers have no `name` attribute, so they are not sent with the form.
+
+Both pickers need OAuth or Service Account mode. In webhook mode, or when Google returns an error, the picker shows the error text and the text boxes keep working.
 
 ## Matching a submission to a rule
 
@@ -52,6 +64,52 @@ Examples:
 - `Entries - {form_title}` gives `Entries - Contact form 1`.
 
 In a real test, CF7 forms 320 and 321 made tabs `Contact form 1 (320)` and `admission-form (321)`.
+
+## Row identity, update, delete and dedupe
+
+Each submission gets a stable **row key** from `WPSUS_Sync_Engine::build_row_key()`:
+
+- With a form entry ID (WPForms entry ID, Gravity Forms entry ID, Ninja Forms submission ID): `<provider>-<form_id>-<entry_id>`, for example `gravityforms-7-55`.
+- Without an entry ID (Contact Form 7, Elementor Pro Forms): `<provider>-<form_id>-<first 16 hex chars of md5(submit time + fields JSON)>`.
+- The key is stored in `submission['row_id']` before the first try, so the retry queue uses the same key.
+- Unsafe characters are removed and the key is cut to 120 characters.
+
+### Lookup column
+
+`WPSUS_Settings::rule_lookup_column($rule)` returns the lookup column:
+
+- Rule has no `lookup_column` key (saved before 1.9.0): `_wpsus_id`.
+- Rule has an empty `lookup_column`: empty string (append only, old behaviour).
+- Otherwise the trimmed value.
+
+In **OAuth and Service Account modes** with a lookup column set, `apply_rule()`:
+
+1. Adds the lookup column to the row headers if it is not already in the mapping.
+2. Puts the row key in the lookup column value (it replaces any mapped value for that header).
+3. Calls `upsert_aligned_row()`: read the tab, add missing headers (including the lookup column), then find the row whose lookup cell equals the key.
+   - Found: replace that row with `PUT .../values/'Tab'!A<row>?valueInputOption=RAW`. No new row.
+   - Not found: append a row with the key.
+
+So a retried or resent submission, or the same entry submitted again, **updates its row instead of appending a duplicate**. A first attempt that wrote the row but got an HTTP error is repaired on retry: the retry finds the key and updates the row.
+
+In **webhook mode** the lookup column is ignored. The row is sent to the Apps Script webhook as before, with no row key.
+
+### Entry edit and delete (Gravity Forms)
+
+- `gform_post_update_entry` (GFAPI update) and `gform_after_update_entry` (admin entry edit) call `WPSUS_Form_Manager::handle_update()` -> `WPSUS_Sync_Engine::process_update()`.
+- `gform_delete_entry` calls `WPSUS_Form_Manager::handle_delete()` -> `WPSUS_Sync_Engine::process_delete()`.
+- Edit: `apply_rule($rule, $submission, true)` updates the matching row only. It never appends. If no row matches, the log says so and nothing changes.
+- Delete: `apply_delete()` finds the row by the lookup key and sends `batchUpdate` -> `deleteDimension` for that one row.
+- Only rules with a non-empty lookup column run these actions. A blank lookup column skips them.
+- Both edit hooks can fire in one request for one edit. The Gravity Forms adapter runs the update once per entry and field set.
+- Update and delete failures go to the retry queue with job type `update` or `delete`, so the same 5 min / 30 min / 2 h retries finish the job.
+
+Log messages:
+
+- `Row appended successfully.` / `Row updated in the sheet (existing row kept, no duplicate).`
+- `Row updated in the sheet after the entry was edited.`
+- `Row deleted from the sheet after the entry was deleted.`
+- `No sheet row matched this edited entry. Nothing changed.` / `No sheet row matched this deleted entry. Nothing to delete.`
 
 ## Field mapping
 
@@ -107,6 +165,7 @@ On save, `WPSUS_Settings::sanitize_rules()` cleans each rule:
 - `spreadsheet_id` must pass the ID pattern.
 - `sheet_name` must not be empty.
 - Empty `form_id` becomes `*`.
+- `lookup_column`: empty when posted empty, `_wpsus_id` when the field is absent, cut to 100 chars.
 - Mapping: max 100 rows, each source and target cut to 100 chars, empty rows dropped.
 - Checkbox values become `0` or `1`.
 - The nonce field is `wpsus_rules_nonce` (action `wpsus_save_rules`).

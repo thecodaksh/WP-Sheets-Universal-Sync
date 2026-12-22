@@ -10,7 +10,10 @@ It sends rows to Google in one of three modes and runs the sheet tools on the Se
 | --- | --- |
 | `SHEETS_SCOPE` | `https://www.googleapis.com/auth/spreadsheets` |
 | `DEFAULT_TOKEN_URI` | `https://oauth2.googleapis.com/token` |
-| `TOKEN_TRANSIENT` | prefix for cached Service Account tokens (`wpsus_sa_token_` + md5 of JSON) |
+| `DRIVE_SCOPE` | `https://www.googleapis.com/auth/drive.metadata.readonly` |
+| `TOKEN_TRANSIENT` | prefix for cached Service Account tokens (`wpsus_sa_token_` + md5 of JSON + scopes) |
+| `HEADER_TRANSIENT` | prefix for cached row 1 headers (`wpsus_headers_` + md5 of spreadsheet ID + tab) |
+| `HEADER_TTL` | `600` seconds (10 minutes) |
 | `PREVIEW_ROWS` | `500` rows for view/download |
 
 ## Append entry points
@@ -19,6 +22,9 @@ It sends rows to Google in one of three modes and runs the sheet tools on the Se
 | --- | --- |
 | `append_row($spreadsheet_id, $sheet_name, $values, $extra = [], $create_missing = false)` | No auto-map. API mode sends values as-is. Webhook sends values. |
 | `append_aligned_row($spreadsheet_id, $sheet_name, $headers, $values, $extra = [], $create_missing = false)` | Auto-map. API mode aligns by row 1 headers. Webhook falls back to `append_row_webhook()`. |
+| `upsert_aligned_row($spreadsheet_id, $sheet_name, $headers, $values, $row_key, $lookup_column, $create_missing = false)` | API modes. Update the row with this lookup key, or append when missing. Returns `{action: 'appended'|'updated', row?}`. |
+| `update_row_by_key($spreadsheet_id, $sheet_name, $lookup_column, $row_key, $headers, $values)` | API modes. Update an existing row only. Returns `{action: 'updated'|'not_found', row?}`. Never appends. |
+| `delete_row_by_key($spreadsheet_id, $sheet_name, $lookup_column, $row_key)` | API modes. Delete the matching row. Returns `{action: 'deleted'|'not_found', row?}`. |
 
 In API modes, both methods:
 
@@ -36,6 +42,7 @@ In API modes, both methods:
 2. **Read row 1** with `GET https://sheets.googleapis.com/v4/spreadsheets/{id}/values/{range}`.
    - Range is `'Tab name'!A1:ZZ1`, with single quotes in the tab name doubled.
    - Trailing empty cells are removed from the read row.
+   - Sync writes read row 1 through a 10-minute cache (`get_header_row(..., true)`). A changed header row updates the cache. `forget_header_cache()` clears it, and the column tools and `clear_sheet()` call it after they change row 1.
 3. Append any header from the new row that is not in row 1 (case-insensitive) to the end. Mark that the header changed.
 4. **Write row 1** if it changed:
    `PUT .../values/{range}?valueInputOption=RAW` with `values: [headers]`.
@@ -52,6 +59,29 @@ Notes:
 - Existing data rows are not changed.
 - If an existing tab already has old headers in other columns, new headers go after them. Example from a real test: an old row 1 in Sheet1 pushed the new headers to column E.
 - Google Sheets formulas are not evaluated because `valueInputOption=RAW`.
+
+## Lookup column flow (API modes)
+
+`upsert_aligned_row()` and `update_row_by_key()` share `sync_lookup_row()`:
+
+1. Validate the Spreadsheet ID, lookup column and row key.
+2. Upsert only: if `$create_missing` is true, call `ensure_sheet()`.
+3. Read the tab with `fetch_tab_values()`: `GET .../values/'Tab'!A1:ZZ`. Row 1 is the header row; data rows start at index 1.
+4. Merge headers: keep existing row 1, add missing incoming headers at the end, add the lookup column header at the end when it is missing. Write row 1 only when it changed (same `PUT` as aligned append).
+5. Build the row values by normalized header. The lookup column value is always the row key.
+6. `locate_lookup_row()` finds the header column (case-insensitive) and the first data row whose lookup cell equals the key. The sheet row number is index + 1.
+7. Found: replace the whole row with `PUT .../values/'Tab'!A<row>?valueInputOption=RAW`. Return `updated`.
+8. Not found: update-only returns `not_found`. Upsert calls `send_append_request()` and returns `appended`.
+
+`delete_row_by_key()`:
+
+1. Validate the target, lookup column and key, then read the tab and find the row.
+2. Missing header or key: return `not_found` without calling Google again.
+3. Get the numeric tab ID with `get_sheet_id()`.
+4. `POST .../spreadsheets/{id}:batchUpdate` with `deleteDimension` for `ROWS` from `startIndex = row - 1` to `endIndex = row`.
+5. Return `{action: 'deleted', row}`.
+
+All lookup methods retry once after a 401 token refresh through `run_with_token()`, and keep the 25-second timeout and `sslverify` rules of the other API calls. Errors from `sheets_api_error()` keep the `wpsus_api_busy` code for 429/5xx so the retry queue handles them.
 
 ## Creating a missing tab (API modes)
 
@@ -100,7 +130,7 @@ The Apps Script writes values as plain text (`setNumberFormat('@')`) and inserts
 1. Read and decode `service_account_json`. Needs `client_email` and `private_key`.
 2. Require `openssl_sign`.
 3. Return cached token from transient unless `$force_refresh`.
-4. Sign an RS256 JWT: `iss` = client_email, `scope` = Sheets scope, `aud` = `token_uri`, `iat` = now - 30, `exp` = now + 3600.
+4. Sign an RS256 JWT: `iss` = client_email, `scope` = Sheets scope + `drive.metadata.readonly` scope, `aud` = `token_uri`, `iat` = now - 30, `exp` = now + 3600.
 5. POST to `token_uri` with `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer` and the JWT.
 6. Cache the access token for `expires_in - 60`, between 60 and 3500 seconds.
 
@@ -135,6 +165,8 @@ The plugin builds CSV from the loaded rows:
 
 ## Error codes
 
-Common `WP_Error` codes: `wpsus_missing_target`, `wpsus_bad_spreadsheet_id`, `wpsus_sheets_http`, `wpsus_api_unauthorized`, `wpsus_sheets_api` (mapped from Google HTTP errors), `wpsus_no_webhook`, `wpsus_bad_webhook`, `wpsus_webhook_open`, `wpsus_webhook_access`, `wpsus_webhook_status`, `wpsus_webhook_html`, `wpsus_webhook_failed`, token error codes above.
+Common `WP_Error` codes: `wpsus_missing_target`, `wpsus_bad_spreadsheet_id`, `wpsus_sheets_http`, `wpsus_api_unauthorized`, `wpsus_api_busy` (HTTP 429, 5xx, or 403 with `rateLimitExceeded` / `userRateLimitExceeded` / `quotaExceeded`), `wpsus_sheets_api` (other Google HTTP errors), `wpsus_no_webhook`, `wpsus_bad_webhook`, `wpsus_webhook_open`, `wpsus_webhook_access`, `wpsus_webhook_status`, `wpsus_webhook_html`, `wpsus_webhook_failed`, token error codes above.
+
+Sync engine codes: `wpsus_rule_incomplete` (missing Spreadsheet ID or tab name), `wpsus_sync_error` (unexpected error inside `apply_rule()`).
 
 `sheets_api_error($code, $body)` turns Google error JSON into a readable message.

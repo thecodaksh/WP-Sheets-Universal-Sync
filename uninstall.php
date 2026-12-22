@@ -29,10 +29,13 @@ if ( ! function_exists( 'wpsus_uninstall_site' ) ) {
 		delete_option( 'wpsus_db_version' );
 		delete_option( 'wpsus_log_key' );
 		delete_option( 'wpsus_oauth' );
+		delete_option( 'wpsus_queue_db_version' );
+
+		wp_clear_scheduled_hook( 'wpsus_retry_event' );
 
 		// Cached Google access tokens (key uses an md5 hash, so delete by prefix pattern).
 		$wpsus_options_table = $wpdb->options;
-		$wpsus_transients    = array( 'wpsus_sa_token_', 'wpsus_oauth_state_', 'wpsus_oauth_notice_', 'wpsus_log_t_', 'wpsus_syslog_t_', 'wpsus_login_fail_t_', 'wpsus_wizard_err_' );
+		$wpsus_transients    = array( 'wpsus_sa_token_', 'wpsus_oauth_state_', 'wpsus_oauth_notice_', 'wpsus_log_t_', 'wpsus_syslog_t_', 'wpsus_login_fail_t_', 'wpsus_wizard_err_', 'wpsus_headers_', 'wpsus_alert_t_', 'wpsus_resend_msg_' );
 		$wpsus_placeholders  = array();
 		$wpsus_like_args     = array();
 		foreach ( $wpsus_transients as $wpsus_prefix ) {
@@ -48,6 +51,11 @@ if ( ! function_exists( 'wpsus_uninstall_site' ) ) {
 		$wpsus_log_table = $wpdb->prefix . 'wpsus_logs';
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- uninstall table removal.
 		$wpdb->query( "DROP TABLE IF EXISTS {$wpsus_log_table}" );
+
+		// Retry queue table.
+		$wpsus_queue_table = $wpdb->prefix . 'wpsus_queue';
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- uninstall table removal.
+		$wpdb->query( "DROP TABLE IF EXISTS {$wpsus_queue_table}" );
 	}
 }
 

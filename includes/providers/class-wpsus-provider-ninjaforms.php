@@ -162,7 +162,8 @@ class WPSUS_Provider_NinjaForms extends WPSUS_Abstract_Provider {
 						$title = sprintf( __( 'Ninja Form #%s', 'wp-sheets-universal-sync' ), $form_id );
 					}
 
-					$manager->handle_submission( $this->get_slug(), $this->normalize( $form_id, $title, $fields, '', $labels ) );
+					$entry_id = ( ! empty( $form_data['form_id'] ) && ! empty( $form_data['id'] ) ) ? (string) $form_data['id'] : '';
+					$manager->handle_submission( $this->get_slug(), $this->normalize( $form_id, $title, $fields, '', $labels, $entry_id ) );
 				} catch ( Throwable $e ) {
 					// Never break the form submission for the visitor.
 					unset( $e );

@@ -21,8 +21,11 @@ Each provider builds a normalized submission with `normalize()`:
   'page_url'      => 'https://example.test/contact-us/',
   'fields'        => [ 'your-name' => 'Jane' ],       // key => clean string
   'field_labels'  => [ 'your-name' => 'Your Name' ],  // optional key => label
+  'entry_id'      => '123',                            // optional; empty when the plugin has no stored entries
 ]
 ```
+
+`entry_id` comes from WPForms (`$entry_id`), Gravity Forms (`$entry['id']`) and Ninja Forms (submission `id` when `form_id` is present). It is empty for Contact Form 7 and Elementor Pro Forms. The engine turns it into the row key for the rule lookup column; see [03-sync-rules.md](03-sync-rules.md).
 
 Values are cleaned with `stringify_value()`: arrays are flattened with `, `, tags are stripped, and text is trimmed. Every hook is wrapped in `try/catch (Throwable)` so a plugin error never breaks the visitor's form.
 
@@ -66,6 +69,10 @@ Values are cleaned with `stringify_value()`: arrays are flattened with `, `, tag
 - **Submitted fields:** from `$form['fields']`. Skips types `html`, `section`, `page`, `captcha`, `spam`. Complex fields (name, address, checkboxes) are flattened: sub-input values (`field->inputs` / `rgar($entry, '1.3')`) are joined with `, ` under the main field ID.
 - **Labels at submit:** `field->label`.
 - **Field list:** `GFAPI::get_form($id)`, one entry per field (key = field ID, label = field label).
+- **Entry ID:** `$entry['id']` is passed as `entry_id`, so the row key looks like `gravityforms-7-55`.
+- **Entry edits (update row):** `gform_post_update_entry` (`$entry`, `$original_entry`) and `gform_after_update_entry` (`$form`, `$entry_id`, `$original_entry`) call `$manager->handle_update()`. Both hooks can fire for one edit; the adapter runs the update once per entry and field set in a request.
+- **Entry delete (delete row):** `gform_delete_entry` (`$entry_id`) loads the entry with `GFAPI::get_entry()`, builds the submission with the entry ID, and calls `$manager->handle_delete()`.
+- Update and delete hooks only touch rules with a non-empty lookup column. They never append a row on edit.
 
 ## Ninja Forms (`class-wpsus-provider-ninjaforms.php`)
 

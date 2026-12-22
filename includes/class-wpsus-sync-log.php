@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class WPSUS_Sync_Log {
 
-	const DB_VERSION = '1.1.0';
+	const DB_VERSION = '1.2.0';
 	const KEY_OPTION = 'wpsus_log_key';
 	const MAX_ROWS   = 2000;
 
@@ -83,11 +83,13 @@ class WPSUS_Sync_Log {
 			sheet_name varchar(255) NOT NULL DEFAULT '',
 			status varchar(20) NOT NULL DEFAULT 'failed',
 			message text NOT NULL,
+			queue_id bigint(20) unsigned NOT NULL DEFAULT 0,
 			hash varchar(64) NOT NULL DEFAULT '',
 			created_at datetime NOT NULL,
 			PRIMARY KEY  (id),
 			KEY status (status),
 			KEY source (source),
+			KEY queue_id (queue_id),
 			KEY created_at (created_at)
 		) {$charset_collate};";
 
@@ -225,6 +227,7 @@ class WPSUS_Sync_Log {
 					'sheet_name'     => '',
 					'status'         => 'failed',
 					'message'        => '',
+					'queue_id'       => 0,
 				)
 			);
 
@@ -242,6 +245,7 @@ class WPSUS_Sync_Log {
 				'sheet_name'     => substr( sanitize_text_field( (string) $data['sheet_name'] ), 0, 255 ),
 				'status'         => ( 'success' === $data['status'] ) ? 'success' : 'failed',
 				'message'        => substr( sanitize_textarea_field( (string) $data['message'] ), 0, 2000 ),
+				'queue_id'       => absint( $data['queue_id'] ),
 				'created_at'     => $created,
 			);
 
@@ -259,7 +263,7 @@ class WPSUS_Sync_Log {
 			$ok = $wpdb->insert(
 				self::table_name(),
 				$insert,
-				array( '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s' )
+				array( '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%d', '%s', '%s' )
 			);
 
 			if ( $ok && $wpdb->insert_id ) {
