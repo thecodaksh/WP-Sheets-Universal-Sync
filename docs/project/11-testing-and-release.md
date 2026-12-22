@@ -1,5 +1,22 @@
 # Testing and Release
 
+## Automated test suite (PHPUnit)
+
+- Location: `tests/` in the plugin folder.
+  - `tests/Unit/` — 66 tests, 270 assertions: row keys, settings sanitizers, retry backoff and helpers, sync engine helpers, Google Sheets helpers, AI, provider base.
+  - `tests/Integration/` — 103 tests, 864 assertions: Google Sheets API + webhook + service account JWT, sync engine (upsert, dedupe, update/delete, lost reply), retry queue (timeline, resend, alerts, prune, rule resolution), provider hooks (CF7, WPForms, Ninja Forms, Elementor, Gravity Forms), signed logs + system log listeners, admin pages (rules, wizard, logs, summary, settings, help).
+  - `tests/Support/` — shared `TestCase` (snapshots/restores options, log rows, queue rows, transients), `FakeGoogle` HTTP fake with failure injection, fake third-party classes.
+- Command: `php -d mysqli.default_port=<mysql-port> <path-to-phpunit.phar>` from the plugin folder (PHPUnit 10.5 phar, no Composer install needed). `--testsuite Unit` or `--testsuite Integration` runs one suite.
+- Result (22 December 2026): **169 tests, 1,134 assertions, OK**.
+- The suite runs inside the real local WordPress (`wp-load.php`) and shares its database. `tests/Support/TestCase.php` restores watched options directly in the database (bypassing sanitize filters), removes new log/queue rows and new `wpsus_*` transients in `tearDown()`. It never calls real Google endpoints: `FakeGoogle` intercepts `pre_http_request` and `fakeMail()` intercepts `pre_wp_mail`.
+- Test-driven fixes found and fixed while writing tests:
+  1. `WPSUS_Abstract_Provider::stringify_value()` did not flatten nested arrays/objects (now recursive `flatten_values()`).
+  2. Webhook mode entry edits/deletes queued retry jobs that can never succeed; `WPSUS_Sync_Engine::process_change()` now skips non-API modes.
+  3. Update-only sync wrote a new header row even when no sheet row matched; `sync_lookup_row()` now returns `not_found` before writing headers.
+  4. `WPSUS_Retry_Queue::resolve_rule()` sent retries to the wrong spreadsheet when two rules shared provider/form/tab pattern, and logged the old spreadsheet ID after a rule fix; it now prefers the matching destination, falls back to a single matching rule, and logs the resolved spreadsheet ID.
+  5. `WPSUS_Sync_Log::get_logs()` turned negative limit/offset into positive values through `absint()`; it now clamps them with `(int)`.
+- Test harness lesson: a test that calls `WPSUS_Settings::register_settings()` adds a process-wide `sanitize_option_wpsus_settings` filter. `AdminUiIntegrationTest` removes it with `unregister_setting()` in `tearDown()`, and option restore writes raw rows so saved live settings can never be filtered or changed by a test.
+
 ## What was checked (up to 1.9.0)
 
 ### 1.9.0 — row lookup column, update/delete, dedupe on retry
@@ -130,10 +147,10 @@
 
 ## Test site facts (local)
 
-- Site URL: `http://aishabai-college-of-education.local`
+- Site URL: local test site only (not published here)
 - Mode: `service_account`
-- Service account: `fgc-app@sopariwala-vms.iam.gserviceaccount.com`, project `sopariwala-vms`
-- Test spreadsheet ID: `1rZ-1r49VyDc8hxYgdMAm3G2vucJ-Xp5cny-zjuct9P0` (44 characters, note `Xp5`)
+- Service account: `<service-account-email>`, project `<google-cloud-project-id>`
+- Test spreadsheet ID: `<test-spreadsheet-id>` (44 characters)
 - Rules after tests: 3 rules, all to `Sheet1` (cf7 `*`; elementor `*`; elementor `300,319`)
 - CF7 forms: 320 "Contact form 1" (page `/contact-us/`, ID 93); 321 "admission-form" (page ID 295)
 - The real sheet still has test tabs `Contact form 1 (320)` and `admission-form (321)` and old `Sheet1` rows. Delete them if not needed.
@@ -152,8 +169,8 @@ node --check assets/js/admin.js
 2. Load the admin Rules page through WordPress to catch PHP errors:
 
 ```php
-$_SERVER['HTTP_HOST'] = 'aishabai-college-of-education.local';
-require 'C:/Users/web/Local Sites/aishabai-college-of-education/app/public/wp-load.php';
+$_SERVER['HTTP_HOST'] = 'your-local-site.test';
+require '<wordpress-root>/wp-load.php';
 wp_set_current_user( 1 );
 $plugin = WPSUS_Plugin::instance();
 $ref = new ReflectionProperty( 'WPSUS_Plugin', 'admin_ui' );
@@ -162,7 +179,7 @@ $ui = $ref->getValue( $plugin );
 $ui->render_rules_page();
 ```
 
-Set the MySQL port for the Local site with `php -d mysqli.default_port=10011`.
+Set the MySQL port for the Local site with `php -d mysqli.default_port=<mysql-port>`.
 
 3. Test a real CF7 form through REST:
 
@@ -227,6 +244,7 @@ Check: ZIP opens, top folder is `wp-sheets-universal-sync/`, header version matc
 | 1.6.2 | Sync Rules: Google spreadsheet picker and tab picker with manual fallback; Drive read-only scope added for OAuth and Service Account tokens. |
 | 1.7.0 | Reliability: retry queue (5 min / 30 min / 2 h), Resend button on failed log rows, failure alert email setting, 429/5xx busy errors, 10-minute row 1 header cache, `queue_id` log column. |
 | 1.8.0 | Setup ease: Service Account JSON quick start (wizard preselect), saved service account email with Copy email button, Google Cloud Setup Checklist card with direct links for all modes, Copy URI in OAuth checklists, Help mode links. |
+| 1.9.0 | Row identity: stable row key per submission; rule lookup column (default `_wpsus_id`); upsert instead of duplicate append on retry/resend; update row on entry edit and delete row on entry delete (Gravity Forms hooks); retry queue job types sync/update/delete; clear log messages. Automated PHPUnit suite added (168 tests). |
 | 1.9.0 | Row identity: stable row key per submission; rule lookup column (default `_wpsus_id`); upsert instead of duplicate append on retry/resend; update row on entry edit and delete row on entry delete (Gravity Forms hooks); retry queue job types sync/update/delete; clear log messages. |
 
 Full changelog is in `readme.txt`.

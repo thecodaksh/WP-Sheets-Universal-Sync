@@ -59,6 +59,7 @@ class WPSUS_Settings {
 		return array(
 			'connection_mode'      => 'webhook',
 			'webhook_url'          => '',
+			'webhook_secret'       => '',
 			'service_account_json' => '',
 			'oauth_client_id'      => '',
 			'oauth_client_secret'  => '',
@@ -87,10 +88,10 @@ class WPSUS_Settings {
 	 */
 	public static function set_defaults() {
 		if ( false === get_option( self::OPTION, false ) ) {
-			add_option( self::OPTION, self::defaults() );
+			add_option( self::OPTION, self::defaults(), '', false );
 		}
 		if ( false === get_option( self::RULES_OPTION, false ) ) {
-			add_option( self::RULES_OPTION, array() );
+			add_option( self::RULES_OPTION, array(), '', false );
 		}
 		if ( false === get_option( self::WIZARD_OPTION, false ) ) {
 			add_option( self::WIZARD_OPTION, array( 'completed' => 0, 'step' => 1 ), '', false );
@@ -113,7 +114,20 @@ class WPSUS_Settings {
 		if ( 'oauth' === $settings['connection_mode'] ) {
 			return WPSUS_Google_OAuth::is_connected();
 		}
-		return '' !== trim( (string) $settings['webhook_url'] );
+		return '' !== trim( (string) $settings['webhook_url'] ) && '' !== trim( (string) ( isset( $settings['webhook_secret'] ) ? $settings['webhook_secret'] : '' ) );
+	}
+
+	/**
+	 * Generate a shared secret for Apps Script webhook signing.
+	 *
+	 * @return string
+	 */
+	private static function generate_webhook_secret() {
+		try {
+			return bin2hex( random_bytes( 32 ) );
+		} catch ( Throwable $e ) {
+			return wp_generate_password( 64, true, true );
+		}
 	}
 
 	/**
@@ -201,6 +215,14 @@ class WPSUS_Settings {
 		);
 
 		add_settings_field(
+			'webhook_secret',
+			__( 'Webhook shared secret', 'wp-sheets-universal-sync' ),
+			array( $this, 'render_webhook_secret_field' ),
+			self::PAGE_SLUG,
+			'wpsus_connection_section'
+		);
+
+		add_settings_field(
 			'service_account_json',
 			__( 'Service Account JSON', 'wp-sheets-universal-sync' ),
 			array( $this, 'render_service_account_field' ),
@@ -261,7 +283,9 @@ class WPSUS_Settings {
 
 		$oauth_secret_input = isset( $input['oauth_client_secret'] ) ? trim( sanitize_text_field( (string) $input['oauth_client_secret'] ) ) : '';
 		$oauth_client_secret = '' !== $oauth_secret_input ? $oauth_secret_input : $previous_secret;
-		if ( '' !== $oauth_secret_input && ( strlen( $oauth_secret_input ) > 250 || preg_match( '/\s/', $oauth_secret_input ) ) ) {
+		if ( ! empty( $input['clear_oauth_client_secret'] ) ) {
+			$oauth_client_secret = '';
+		} elseif ( '' !== $oauth_secret_input && ( strlen( $oauth_secret_input ) > 250 || preg_match( '/\s/', $oauth_secret_input ) ) ) {
 			add_settings_error( self::OPTION, 'wpsus_oauth_client_secret', __( 'The Google Client Secret format is not valid. The previous value was kept.', 'wp-sheets-universal-sync' ) );
 			$oauth_client_secret = $previous_secret;
 		}
@@ -272,6 +296,16 @@ class WPSUS_Settings {
 			$webhook_url = (string) $previous['webhook_url'];
 		}
 
+		$previous_webhook_secret = isset( $previous['webhook_secret'] ) ? (string) $previous['webhook_secret'] : '';
+		$webhook_secret_input    = isset( $input['webhook_secret'] ) ? trim( sanitize_text_field( (string) $input['webhook_secret'] ) ) : '';
+		$webhook_secret          = '' !== $webhook_secret_input ? $webhook_secret_input : $previous_webhook_secret;
+		if ( '' !== $webhook_secret_input && ! preg_match( '/^[A-Za-z0-9._~+\/-]{32,128}$/', $webhook_secret_input ) ) {
+			add_settings_error( self::OPTION, 'wpsus_webhook_secret', __( 'The Webhook shared secret must be 32 to 128 characters using letters, numbers, or . _ ~ + / -. The previous value was kept.', 'wp-sheets-universal-sync' ) );
+			$webhook_secret = $previous_webhook_secret;
+		}
+		if ( '' === $webhook_secret && '' !== $webhook_url ) {
+			$webhook_secret = self::generate_webhook_secret();
+		}
 		$json_input = isset( $input['service_account_json'] ) ? trim( sanitize_textarea_field( (string) $input['service_account_json'] ) ) : '';
 		$json       = $json_input;
 		if ( ! empty( $input['clear_service_account_json'] ) ) {
@@ -316,6 +350,7 @@ class WPSUS_Settings {
 		return array(
 			'connection_mode'      => $mode,
 			'webhook_url'          => $webhook_url,
+			'webhook_secret'       => $webhook_secret,
 			'service_account_json' => $json,
 			'oauth_client_id'      => $oauth_client_id,
 			'oauth_client_secret'  => $oauth_client_secret,
@@ -370,7 +405,21 @@ class WPSUS_Settings {
 		$settings = self::get_settings();
 		?>
 		<input type="url" class="regular-text code" name="<?php echo esc_attr( self::OPTION ); ?>[webhook_url]" value="<?php echo esc_attr( $settings['webhook_url'] ); ?>" placeholder="https://script.google.com/macros/s/.../exec" />
-		<p class="description"><?php esc_html_e( 'Use the /exec URL of your Apps Script Web App deployment. The deployment must have "Who has access: Anyone". Only https://script.google.com URLs are accepted.', 'wp-sheets-universal-sync' ); ?></p>
+		<p class="description"><?php esc_html_e( 'Use the /exec URL of your Apps Script Web App deployment. The deployment must have "Who has access: Anyone". Only https://script.google.com URLs are accepted. Query strings are not allowed.', 'wp-sheets-universal-sync' ); ?></p>
+		<?php
+	}
+
+	/**
+	 * Webhook shared secret field.
+	 *
+	 * @return void
+	 */
+	public function render_webhook_secret_field() {
+		$settings = self::get_settings();
+		$secret   = isset( $settings['webhook_secret'] ) ? (string) $settings['webhook_secret'] : '';
+		?>
+		<input type="text" class="regular-text code" name="<?php echo esc_attr( self::OPTION ); ?>[webhook_secret]" value="<?php echo esc_attr( $secret ); ?>" placeholder="<?php esc_attr_e( 'Generated when you save a webhook URL', 'wp-sheets-universal-sync' ); ?>" autocomplete="off" spellcheck="false" />
+		<p class="description"><?php esc_html_e( 'Copy this value into SHARED_SECRET in the Apps Script code. The plugin signs each webhook request with it. Keep it private. Saving a webhook URL without a secret generates one automatically.', 'wp-sheets-universal-sync' ); ?></p>
 		<?php
 	}
 
@@ -640,28 +689,22 @@ class WPSUS_Settings {
 	 */
 	public function ajax_create_sheet() {
 		if ( ! check_ajax_referer( 'wpsus_admin_nonce', 'nonce', false ) ) {
-			WPSUS_Sync_Log::add(
-				array(
-					'source'        => 'security',
-					'form_provider' => 'security',
-					'form_title'    => 'Create sheet request',
-					'status'        => 'failed',
-					'message'       => __( 'Blocked create-sheet request: missing or invalid security token (nonce).', 'wp-sheets-universal-sync' ),
-				)
-			);
+			// Only admins may add security log rows. Other users must not fill the log.
+			if ( current_user_can( 'manage_options' ) ) {
+				WPSUS_Sync_Log::add(
+					array(
+						'source'        => 'security',
+						'form_provider' => 'security',
+						'form_title'    => 'Create sheet request',
+						'status'        => 'failed',
+						'message'       => __( 'Blocked create-sheet request: missing or invalid security token (nonce).', 'wp-sheets-universal-sync' ),
+					)
+				);
+			}
 			wp_send_json_error( array( 'message' => __( 'Security check failed. Reload the page and try again.', 'wp-sheets-universal-sync' ) ), 403 );
 		}
 
 		if ( ! current_user_can( 'manage_options' ) ) {
-			WPSUS_Sync_Log::add(
-				array(
-					'source'        => 'security',
-					'form_provider' => 'security',
-					'form_title'    => 'Create sheet request',
-					'status'        => 'failed',
-					'message'       => __( 'Blocked create-sheet request: the user does not have permission.', 'wp-sheets-universal-sync' ),
-				)
-			);
 			wp_send_json_error( array( 'message' => __( 'Permission denied.', 'wp-sheets-universal-sync' ) ), 403 );
 		}
 
@@ -738,28 +781,21 @@ class WPSUS_Settings {
 	 */
 	public function ajax_columns() {
 		if ( ! check_ajax_referer( 'wpsus_admin_nonce', 'nonce', false ) ) {
-			WPSUS_Sync_Log::add(
-				array(
-					'source'        => 'security',
-					'form_provider' => 'security',
-					'form_title'    => 'Column request',
-					'status'        => 'failed',
-					'message'       => __( 'Blocked column request: missing or invalid security token (nonce).', 'wp-sheets-universal-sync' ),
-				)
-			);
+			if ( current_user_can( 'manage_options' ) ) {
+				WPSUS_Sync_Log::add(
+					array(
+						'source'        => 'security',
+						'form_provider' => 'security',
+						'form_title'    => 'Column request',
+						'status'        => 'failed',
+						'message'       => __( 'Blocked column request: missing or invalid security token (nonce).', 'wp-sheets-universal-sync' ),
+					)
+				);
+			}
 			wp_send_json_error( array( 'message' => __( 'Security check failed. Reload the page and try again.', 'wp-sheets-universal-sync' ) ), 403 );
 		}
 
 		if ( ! current_user_can( 'manage_options' ) ) {
-			WPSUS_Sync_Log::add(
-				array(
-					'source'        => 'security',
-					'form_provider' => 'security',
-					'form_title'    => 'Column request',
-					'status'        => 'failed',
-					'message'       => __( 'Blocked column request: the user does not have permission.', 'wp-sheets-universal-sync' ),
-				)
-			);
 			wp_send_json_error( array( 'message' => __( 'Permission denied.', 'wp-sheets-universal-sync' ) ), 403 );
 		}
 
@@ -818,28 +854,21 @@ class WPSUS_Settings {
 	 */
 	public function ajax_sheet_data() {
 		if ( ! check_ajax_referer( 'wpsus_admin_nonce', 'nonce', false ) ) {
-			WPSUS_Sync_Log::add(
-				array(
-					'source'        => 'security',
-					'form_provider' => 'security',
-					'form_title'    => 'Sheet data request',
-					'status'        => 'failed',
-					'message'       => __( 'Blocked sheet data request: missing or invalid security token (nonce).', 'wp-sheets-universal-sync' ),
-				)
-			);
+			if ( current_user_can( 'manage_options' ) ) {
+				WPSUS_Sync_Log::add(
+					array(
+						'source'        => 'security',
+						'form_provider' => 'security',
+						'form_title'    => 'Sheet data request',
+						'status'        => 'failed',
+						'message'       => __( 'Blocked sheet data request: missing or invalid security token (nonce).', 'wp-sheets-universal-sync' ),
+					)
+				);
+			}
 			wp_send_json_error( array( 'message' => __( 'Security check failed. Reload the page and try again.', 'wp-sheets-universal-sync' ) ), 403 );
 		}
 
 		if ( ! current_user_can( 'manage_options' ) ) {
-			WPSUS_Sync_Log::add(
-				array(
-					'source'        => 'security',
-					'form_provider' => 'security',
-					'form_title'    => 'Sheet data request',
-					'status'        => 'failed',
-					'message'       => __( 'Blocked sheet data request: the user does not have permission.', 'wp-sheets-universal-sync' ),
-				)
-			);
 			wp_send_json_error( array( 'message' => __( 'Permission denied.', 'wp-sheets-universal-sync' ) ), 403 );
 		}
 
@@ -979,7 +1008,7 @@ class WPSUS_Settings {
 	 * @return string
 	 */
 	private function escape_csv_cell( $cell ) {
-		if ( '' !== $cell && in_array( $cell[0], array( '=', '+', '-', '@', "\t", "\r" ), true ) ) {
+		if ( WPSUS_Google_Sheets::needs_formula_escape( $cell ) ) {
 			return "'" . $cell;
 		}
 		return $cell;
@@ -992,8 +1021,8 @@ class WPSUS_Settings {
 	 */
 	public function ajax_send_test() {
 		if ( ! check_ajax_referer( 'wpsus_admin_nonce', 'nonce', false ) ) {
-			// Logged-out requests must not write log rows. A missing or bad nonce can be sent by anyone.
-			if ( is_user_logged_in() ) {
+			// Only admins may add security log rows. A bad nonce can be sent by any logged-in user.
+			if ( current_user_can( 'manage_options' ) ) {
 				WPSUS_Sync_Log::add(
 					array(
 						'source'        => 'security',
@@ -1008,15 +1037,6 @@ class WPSUS_Settings {
 		}
 
 		if ( ! current_user_can( 'manage_options' ) ) {
-			WPSUS_Sync_Log::add(
-				array(
-					'source'        => 'security',
-					'form_provider' => 'security',
-					'form_title'    => 'Test row request',
-					'status'        => 'failed',
-					'message'       => __( 'Blocked test-row request: the user does not have permission.', 'wp-sheets-universal-sync' ),
-				)
-			);
 			wp_send_json_error( array( 'message' => __( 'Permission denied.', 'wp-sheets-universal-sync' ) ), 403 );
 		}
 

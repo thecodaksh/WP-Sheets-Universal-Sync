@@ -12,6 +12,20 @@ Every file in `wp-content/plugins/wp-sheets-universal-sync/`.
 | `README.md` | Short GitHub readme. |
 | `index.php` | Empty guard file ("Silence is golden"). |
 | `docs/project/` | These project docs. |
+| `phpunit.xml.dist` | PHPUnit 10 config: Unit and Integration test suites, bootstrap `tests/bootstrap.php`. |
+| `composer.json` | Dev dependency `phpunit/phpunit ^10.5` and `test`, `test:unit`, `test:integration` scripts. |
+| `.gitignore` | Ignores `/vendor/`, `.phpunit.result.cache`, `.phpunit.cache/`. |
+
+## Tests
+
+| File | Role |
+| --- | --- |
+| `tests/bootstrap.php` | Loads the local WordPress (`wp-load.php`), autoloads `WPSUS\Tests\*`, loads fake third-party classes, installs `FakeGoogle`. |
+| `tests/Support/FakeGoogle.php` | In-memory fake for Google Sheets, Drive list, and OAuth token HTTP endpoints with failure injection and request log. |
+| `tests/Support/TestCase.php` | Base class: safe option/log/queue/transient snapshots, fixtures, HTTP and mail interception, settings-error helpers. |
+| `tests/Support/globals.php` | Fake `GFAPI`, `WPCF7_Submission`, `WPCF7_ContactForm`, `GFForms` guarded by `class_exists()`. |
+| `tests/Unit/*.php` | Unit tests: row key, settings sanitizers, retry queue helpers, sync engine helpers, Google Sheets helpers, AI, provider base. |
+| `tests/Integration/*.php` | Integration tests: Google Sheets, sync engine, retry queue, provider hooks, logs + system log, admin UI. |
 
 ## Assets
 
@@ -31,7 +45,7 @@ Every file in `wp-content/plugins/wp-sheets-universal-sync/`.
 | `includes/abstract-wpsus-provider.php` | Base class: `get_form_fields` default, `clean_field_list`, `normalize`, `stringify_value`, `current_page_url`. |
 | `includes/class-wpsus-plugin.php` | Singleton bootstrap, activation, new-site setup, `maybe_upgrade`, deactivation. |
 | `includes/class-wpsus-form-manager.php` | Registers providers, lists choices, detects active provider, `handle_submission`. |
-| `includes/class-wpsus-sync-engine.php` | `process`, `rule_matches`, `sync_to_rule`, `resolve_sheet_name`, `build_columns`, `resolve_value`. |
+| `includes/class-wpsus-sync-engine.php` | `process`, `process_update`, `process_delete`, `apply_rule`, `apply_delete`, `sync_to_rule`, `resolve_sheet_name`, `build_columns`, `resolve_value`. |
 | `includes/class-wpsus-google-sheets.php` | Append row, aligned append, ensure sheet, create spreadsheet, add sheet, columns, sheet data, tokens, webhook, CSV helpers. |
 | `includes/class-wpsus-google-oauth.php` | OAuth connect URL, callback, code exchange, token refresh, userinfo email, disconnect/revoke. |
 | `includes/class-wpsus-settings.php` | Settings registration and sanitize, rule sanitize, POST actions (save rules, clear/verify logs), AJAX for test/create/columns/sheet data. |

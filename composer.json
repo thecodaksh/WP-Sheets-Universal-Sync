@@ -1,0 +1,14 @@
+{
+    "name": "thecodaksh/wp-sheets-universal-sync",
+    "description": "WP Sheets Universal Sync - WordPress plugin test suite.",
+    "type": "wordpress-plugin",
+    "license": "GPL-2.0-or-later",
+    "require-dev": {
+        "phpunit/phpunit": "^10.5"
+    },
+    "scripts": {
+        "test": "phpunit",
+        "test:unit": "phpunit --testsuite Unit",
+        "test:integration": "phpunit --testsuite Integration"
+    }
+}

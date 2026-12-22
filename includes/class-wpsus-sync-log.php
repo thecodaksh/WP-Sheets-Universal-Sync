@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class WPSUS_Sync_Log {
 
-	const DB_VERSION = '1.2.0';
+	const DB_VERSION = '1.2.1';
 	const KEY_OPTION = 'wpsus_log_key';
 	const MAX_ROWS   = 2000;
 
@@ -117,7 +117,8 @@ class WPSUS_Sync_Log {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- custom table migration.
 		$wpdb->query( "UPDATE {$table} SET source = 'test' WHERE form_provider = 'test' AND source = 'sheets'" );
 
-		self::backfill_hashes();
+		// Re-sign all rows because the signed fields changed in 1.2.1 (queue_id added).
+		self::backfill_hashes( true );
 	}
 
 	/**
@@ -158,14 +159,16 @@ class WPSUS_Sync_Log {
 	/**
 	 * Sign old rows that have no signature yet.
 	 *
+	 * @param bool $force Re-sign all rows, not only rows without a hash.
 	 * @return void
 	 */
-	private static function backfill_hashes() {
+	private static function backfill_hashes( $force = false ) {
 		global $wpdb;
 
 		$table = self::table_name();
+		$where = $force ? '1=1' : "hash = ''";
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- custom table migration.
-		$rows = $wpdb->get_results( "SELECT * FROM {$table} WHERE hash = '' ORDER BY id ASC", ARRAY_A );
+		$rows = $wpdb->get_results( "SELECT * FROM {$table} WHERE {$where} ORDER BY id ASC", ARRAY_A );
 		if ( empty( $rows ) ) {
 			return;
 		}
@@ -201,6 +204,7 @@ class WPSUS_Sync_Log {
 			(string) ( isset( $row['sheet_name'] ) ? $row['sheet_name'] : '' ),
 			(string) ( isset( $row['status'] ) ? $row['status'] : '' ),
 			(string) ( isset( $row['message'] ) ? $row['message'] : '' ),
+			(string) ( isset( $row['queue_id'] ) ? $row['queue_id'] : '' ),
 		);
 
 		return hash_hmac( 'sha256', implode( "\x1f", $parts ), $key );
@@ -405,8 +409,8 @@ class WPSUS_Sync_Log {
 	public static function get_logs( $limit = 200, $source = '', $status = '', $search = '', $offset = 0 ) {
 		global $wpdb;
 
-		$limit  = max( 1, min( 1000, absint( $limit ) ) );
-		$offset = max( 0, absint( $offset ) );
+		$limit  = max( 1, min( 1000, (int) $limit ) );
+		$offset = max( 0, (int) $offset );
 		$table  = self::table_name();
 
 		list( $where, $values ) = self::filter_where( $source, $status, $search );

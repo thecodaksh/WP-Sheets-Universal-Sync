@@ -37,23 +37,38 @@ class WPSUS_Google_Sheets {
 		if ( '' === $url ) {
 			return false;
 		}
-		if ( ! preg_match( '#^https://script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec(\?[^\s]*)?$#', $url ) ) {
+		if ( ! preg_match( '#^https://script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec$#', $url ) ) {
 			return false;
 		}
 		return (bool) wp_http_validate_url( $url );
 	}
 
 	/**
+	 * Whether a spreadsheet cell needs a leading apostrophe to stay text.
+	 * Covers formula characters after leading spaces or control characters,
+	 * and cells that start with tab, line feed, or carriage return.
+	 *
+	 * @param mixed $value Cell value.
+	 * @return bool
+	 */
+	public static function needs_formula_escape( $value ) {
+		$value = is_scalar( $value ) ? (string) $value : '';
+		if ( '' === $value ) {
+			return false;
+		}
+		return (bool) preg_match( '/^(?:[\s\x00-\x1F]*[=+\-@]|[\t\r\n])/', $value );
+	}
+
+	/**
 	 * Stop form data from becoming a formula in the sheet.
 	 * Apps Script appendRow() and setValues() can parse formula-like text.
-	 * A cell that starts with =, +, -, @, tab, or carriage return gets a leading apostrophe.
 	 *
 	 * @param mixed $value Cell value.
 	 * @return string
 	 */
 	private static function escape_formula_value( $value ) {
 		$value = is_scalar( $value ) ? (string) $value : '';
-		if ( '' !== $value && in_array( $value[0], array( '=', '+', '-', '@', "\t", "\r" ), true ) ) {
+		if ( self::needs_formula_escape( $value ) ) {
 			return "'" . $value;
 		}
 		return $value;
@@ -412,14 +427,6 @@ class WPSUS_Google_Sheets {
 					$changed            = true;
 				}
 
-				if ( $changed ) {
-					$written = $this->write_header_row( $token, $spreadsheet_id, $sheet_name, $final );
-					if ( is_wp_error( $written ) ) {
-						return $written;
-					}
-					set_transient( self::header_cache_key( $spreadsheet_id, $sheet_name ), array_values( $final ), self::HEADER_TTL );
-				}
-
 				$row_map = array();
 				foreach ( $headers as $i => $header ) {
 					$key = $this->normalize_header( $header );
@@ -438,6 +445,20 @@ class WPSUS_Google_Sheets {
 				}
 
 				$found = $this->locate_lookup_row( $tab_values, $lookup_column, $row_key );
+
+				// Update-only must not change row 1 when the row does not exist.
+				if ( $update_only && null === $found['row'] ) {
+					return array( 'action' => 'not_found' );
+				}
+
+				if ( $changed ) {
+					$written = $this->write_header_row( $token, $spreadsheet_id, $sheet_name, $final );
+					if ( is_wp_error( $written ) ) {
+						return $written;
+					}
+					set_transient( self::header_cache_key( $spreadsheet_id, $sheet_name ), array_values( $final ), self::HEADER_TTL );
+				}
+
 				if ( null !== $found['row'] ) {
 					$row_number = (int) $found['row'];
 					$updated    = $this->write_row_at( $token, $spreadsheet_id, $sheet_name, $row_number, $row );
@@ -1528,6 +1549,11 @@ class WPSUS_Google_Sheets {
 			return new WP_Error( 'wpsus_bad_webhook', __( 'Google Apps Script webhook URL is not valid. It must start with https://script.google.com/macros/s/ and end with /exec.', 'wp-sheets-universal-sync' ) );
 		}
 
+		$secret = isset( $settings['webhook_secret'] ) ? trim( (string) $settings['webhook_secret'] ) : '';
+		if ( '' === $secret ) {
+			return new WP_Error( 'wpsus_no_webhook_secret', __( 'The Apps Script webhook shared secret is not configured. Save Settings to generate it, then paste it into the Apps Script SHARED_SECRET value.', 'wp-sheets-universal-sync' ) );
+		}
+
 		$payload = array(
 			'spreadsheet_id' => (string) $spreadsheet_id,
 			'sheet_name'     => (string) $sheet_name,
@@ -1536,6 +1562,9 @@ class WPSUS_Google_Sheets {
 			'source'         => isset( $extra['form_title'] ) ? (string) $extra['form_title'] : '',
 		);
 
+		$body      = (string) wp_json_encode( $payload );
+		$signature = hash_hmac( 'sha256', $body, $secret );
+
 		$response = wp_remote_post(
 			$url,
 			array(
@@ -1543,10 +1572,11 @@ class WPSUS_Google_Sheets {
 				'sslverify'   => true,
 				'redirection' => 3,
 				'headers'     => array(
-					'Content-Type' => 'application/json; charset=utf-8',
-					'Accept'       => 'application/json',
+					'Content-Type'      => 'application/json; charset=utf-8',
+					'Accept'            => 'application/json',
+					'X-WPSUS-Signature' => $signature,
 				),
-				'body'        => wp_json_encode( $payload ),
+				'body'        => $body,
 			)
 		);
 

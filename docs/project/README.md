@@ -37,3 +37,4 @@ They are written in simple English.
 - Admin capability: `manage_options`
 - REST route: none. The plugin has no REST endpoint.
 - Public hooks: `wpsus_register_providers`, `wpsus_log_system_error`
+- Automated tests: PHPUnit 10 suite in `tests/` (168 tests). See [11-testing-and-release.md](11-testing-and-release.md).

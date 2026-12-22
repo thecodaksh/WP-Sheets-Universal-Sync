@@ -1,0 +1,10 @@
+# Files kept in Git but excluded from production plugin zips (wp dist-archive).
+.git
+.gitignore
+.distignore
+tests
+docs
+phpunit.xml.dist
+composer.json
+composer.lock
+vendor

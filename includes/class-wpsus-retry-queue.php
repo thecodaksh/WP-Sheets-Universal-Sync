@@ -22,6 +22,7 @@ class WPSUS_Retry_Queue {
 	const CRON_SCHEDULE = 'wpsus_five_minutes';
 	const MAX_ATTEMPTS  = 4; // 1 first try + 3 retries.
 	const MAX_ROWS      = 2000;
+	const MAX_PENDING   = 500;
 	const BATCH         = 20;
 
 	/**
@@ -177,6 +178,13 @@ class WPSUS_Retry_Queue {
 
 		try {
 			if ( ! is_array( $rule ) || ! is_array( $submission ) ) {
+				return 0;
+			}
+
+			$table = self::table_name();
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- custom table read.
+			$pending = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table} WHERE status = 'pending'" );
+			if ( $pending >= self::MAX_PENDING ) {
 				return 0;
 			}
 
@@ -403,6 +411,12 @@ class WPSUS_Retry_Queue {
 
 		$rule       = self::resolve_rule( $row, $payload );
 		$submission = $payload['submission'];
+
+		// Log and alert with the destination actually used after rule resolution.
+		if ( ! empty( $rule['spreadsheet_id'] ) ) {
+			$sheet_id                   = trim( (string) $rule['spreadsheet_id'] );
+			$log_base['spreadsheet_id'] = $sheet_id;
+		}
 		$op         = isset( $payload['op'] ) && in_array( (string) $payload['op'], array( 'sync', 'update', 'delete' ), true ) ? (string) $payload['op'] : 'sync';
 
 		$engine = new WPSUS_Sync_Engine();
@@ -421,6 +435,7 @@ class WPSUS_Retry_Queue {
 					'status'          => 'done',
 					'attempts'        => $attempts,
 					'last_error'      => '',
+					'payload'         => '',
 					'next_attempt_at' => gmdate( 'Y-m-d H:i:s', $now ),
 					'updated_at'      => gmdate( 'Y-m-d H:i:s', $now ),
 				)
@@ -576,6 +591,7 @@ class WPSUS_Retry_Queue {
 		$form_id    = isset( $row['form_id'] ) ? (string) $row['form_id'] : '';
 		$pattern    = isset( $snapshot['sheet_name'] ) ? trim( (string) $snapshot['sheet_name'] ) : '';
 
+		$matches = array();
 		if ( is_array( $rules ) ) {
 			foreach ( $rules as $rule ) {
 				if ( ! is_array( $rule ) || empty( $rule['enabled'] ) ) {
@@ -590,8 +606,40 @@ class WPSUS_Retry_Queue {
 				if ( ! self::rule_matches_form( $rule, $form_id ) ) {
 					continue;
 				}
-				return $rule;
+				$matches[] = $rule;
 			}
+		}
+
+		if ( empty( $matches ) ) {
+			return $snapshot;
+		}
+
+		$snapshot_sid     = isset( $snapshot['spreadsheet_id'] ) ? trim( (string) $snapshot['spreadsheet_id'] ) : '';
+		$snapshot_form_id = isset( $snapshot['form_id'] ) ? trim( (string) $snapshot['form_id'] ) : '';
+
+		// Prefer the rule that still writes to the same spreadsheet as the failed row.
+		$same_destination = array();
+		foreach ( $matches as $rule ) {
+			$rule_sid = isset( $rule['spreadsheet_id'] ) ? trim( (string) $rule['spreadsheet_id'] ) : '';
+			if ( '' !== $snapshot_sid && $rule_sid === $snapshot_sid ) {
+				$same_destination[] = $rule;
+			}
+		}
+		if ( ! empty( $same_destination ) ) {
+			foreach ( $same_destination as $rule ) {
+				$rule_form_id = isset( $rule['form_id'] ) ? trim( (string) $rule['form_id'] ) : '';
+				if ( '' !== $snapshot_form_id && $rule_form_id === $snapshot_form_id ) {
+					return $rule;
+				}
+			}
+			return $same_destination[0];
+		}
+
+		// No rule writes to the old spreadsheet. Use the only matching rule, so a
+		// fixed Spreadsheet ID takes effect. With several matches, keep the snapshot
+		// instead of guessing and writing to the wrong sheet.
+		if ( 1 === count( $matches ) ) {
+			return $matches[0];
 		}
 
 		return $snapshot;
@@ -759,9 +807,8 @@ class WPSUS_Retry_Queue {
 	}
 
 	/**
-	 * Keep the queue small: remove finished rows older than 7 days, and remove
-	 * the oldest finished rows when the table is above MAX_ROWS. Pending rows
-	 * are never removed here.
+	 * Keep the queue small: expire old pending rows, remove finished rows older
+	 * than 7 days, and remove the oldest finished rows above MAX_ROWS.
 	 *
 	 * @return void
 	 */
@@ -769,9 +816,15 @@ class WPSUS_Retry_Queue {
 		global $wpdb;
 
 		$table = self::table_name();
+		$now   = gmdate( 'Y-m-d H:i:s' );
+		$old   = gmdate( 'Y-m-d H:i:s', time() - 7 * DAY_IN_SECONDS );
+
+		// Stop retrying rows that stayed pending for more than 7 days. Keep them for manual resend.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- custom table cleanup.
+		$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET status = 'failed', last_error = %s, updated_at = %s WHERE status = 'pending' AND created_at < %s", __( 'Retry expired after 7 days. Submit the form again or click Resend from Sync Logs.', 'wp-sheets-universal-sync' ), $now, $old ) );
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- custom table cleanup.
-		$wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE status <> 'pending' AND updated_at < %s", gmdate( 'Y-m-d H:i:s', time() - 7 * DAY_IN_SECONDS ) ) );
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE status <> 'pending' AND updated_at < %s", $old ) );
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- custom table cleanup.
 		$max_id = (int) $wpdb->get_var( "SELECT MAX(id) FROM {$table}" );

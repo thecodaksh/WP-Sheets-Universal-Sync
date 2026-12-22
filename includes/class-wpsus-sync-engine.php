@@ -351,6 +351,13 @@ class WPSUS_Sync_Engine {
 		if ( ! is_array( $rules ) || empty( $rules ) ) {
 			return;
 		}
+
+		// Webhook mode cannot find or change rows. Skip edits/deletes without queuing retries that can never work.
+		$settings = WPSUS_Settings::get_settings();
+		$mode     = isset( $settings['connection_mode'] ) ? (string) $settings['connection_mode'] : 'webhook';
+		if ( ! in_array( $mode, array( 'service_account', 'oauth' ), true ) ) {
+			return;
+		}
 		if ( empty( $submission['row_id'] ) ) {
 			$submission['row_id'] = self::build_row_key( $submission );
 		}

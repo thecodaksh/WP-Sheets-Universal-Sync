@@ -439,6 +439,9 @@ class WPSUS_Admin_UI {
 			if ( isset( $_POST['wpsus_oauth_client_secret'] ) ) {
 				$raw['oauth_client_secret'] = sanitize_text_field( wp_unslash( $_POST['wpsus_oauth_client_secret'] ) );
 			}
+			if ( ! empty( $_POST['wpsus_oauth_clear_secret'] ) ) {
+				$raw['clear_oauth_client_secret'] = '1';
+			}
 
 			$clean = $this->settings->sanitize_settings( $raw );
 			update_option( WPSUS_Settings::OPTION, $clean, false );
@@ -944,7 +947,7 @@ class WPSUS_Admin_UI {
 						);
 						?>
 					</li>
-					<li><?php esc_html_e( 'Copy the Web App URL (ends with /exec) into the Apps Script Web App URL field above and save. Share your sheet with the Google account that deployed the script (Editor).', 'wp-sheets-universal-sync' ); ?></li>
+					<li><?php esc_html_e( 'Copy the Web App URL (ends with /exec) into the Apps Script Web App URL field above and save. Copy the Webhook shared secret into SHARED_SECRET in the script, list allowed Spreadsheet IDs, then deploy again. Share your sheet with the account that deployed the script (Editor).', 'wp-sheets-universal-sync' ); ?></li>
 				</ol>
 			</details>
 		</div>
@@ -997,6 +1000,14 @@ class WPSUS_Admin_UI {
 						<label for="wpsus-oauth-client-secret"><?php esc_html_e( 'Google Client Secret', 'wp-sheets-universal-sync' ); ?></label>
 						<input type="password" id="wpsus-oauth-client-secret" name="wpsus_oauth_client_secret" value="" autocomplete="new-password" spellcheck="false" placeholder="<?php echo $has_secret ? esc_attr__( 'Saved. Leave blank to keep it.', 'wp-sheets-universal-sync' ) : esc_attr__( 'GOCSPX-...', 'wp-sheets-universal-sync' ); ?>" />
 						<p class="description"><?php esc_html_e( 'The saved secret is hidden and never shown on this page.', 'wp-sheets-universal-sync' ); ?></p>
+						<?php if ( $has_secret ) : ?>
+							<p>
+								<label>
+									<input type="checkbox" name="wpsus_oauth_clear_secret" value="1" />
+									<?php esc_html_e( 'Remove the saved Google Client Secret', 'wp-sheets-universal-sync' ); ?>
+								</label>
+							</p>
+						<?php endif; ?>
 					</div>
 					<div class="wpsus-form-actions">
 						<button type="submit" name="wpsus_oauth_start" value="1" class="wpsus-btn wpsus-btn--primary"><?php esc_html_e( 'Connect with Google', 'wp-sheets-universal-sync' ); ?></button>
@@ -1965,9 +1976,25 @@ class WPSUS_Admin_UI {
 			return;
 		}
 
-		$script = "function doPost(e) {\n"
+		$script = "var SHARED_SECRET = 'PASTE_WEBHOOK_SECRET_FROM_SETTINGS';\n"
+			. "var ALLOWED_SPREADSHEET_IDS = ['PASTE_SPREADSHEET_ID'];\n"
+			. "function doPost(e) {\n"
 			. "  try {\n"
-			. "    var data = JSON.parse(e.postData.contents);\n"
+			. "    if (!e || !e.postData || !e.postData.contents) { throw new Error('Empty request.'); }\n"
+			. "    var raw = e.postData.contents;\n"
+			. "    var headers = e.headers || {};\n"
+			. "    var signature = '';\n"
+			. "    for (var key in headers) {\n"
+			. "      if (key.toLowerCase() === 'x-wpsus-signature') { signature = String(headers[key] || '').toLowerCase(); }\n"
+			. "    }\n"
+			. "    var bytes = Utilities.computeHmacSha256Signature(raw, SHARED_SECRET);\n"
+			. "    var expected = bytes.map(function (b) { var v = b < 0 ? b + 256 : b; return ('0' + v.toString(16)).slice(-2); }).join('');\n"
+			. "    var diff = signature.length ^ expected.length;\n"
+			. "    for (var i = 0; i < expected.length; i++) { diff |= (signature.charCodeAt(i) || 0) ^ expected.charCodeAt(i); }\n"
+			. "    if (!SHARED_SECRET || SHARED_SECRET.indexOf('PASTE_') === 0 || diff !== 0) { throw new Error('Invalid signature. Check SHARED_SECRET.'); }\n"
+			. "    var data = JSON.parse(raw);\n"
+			. "    if (!Array.isArray(data.values)) { throw new Error('Missing row values.'); }\n"
+			. "    if (!Array.isArray(ALLOWED_SPREADSHEET_IDS) || ALLOWED_SPREADSHEET_IDS.indexOf(data.spreadsheet_id) === -1) { throw new Error('Spreadsheet is not allowed. Add its ID to ALLOWED_SPREADSHEET_IDS.'); }\n"
 			. "    var ss = SpreadsheetApp.openById(data.spreadsheet_id);\n"
 			. "    var sheet = ss.getSheetByName(data.sheet_name);\n"
 			. "    if (!sheet) { sheet = ss.insertSheet(data.sheet_name); }\n"
@@ -2019,8 +2046,9 @@ class WPSUS_Admin_UI {
 								<pre id="wpsus-apps-script"><?php echo esc_html( $script ); ?></pre>
 							</div>
 						</li>
+						<li><?php esc_html_e( 'Replace PASTE_WEBHOOK_SECRET_FROM_SETTINGS with the Webhook shared secret from Settings. Replace PASTE_SPREADSHEET_ID with each allowed Spreadsheet ID.', 'wp-sheets-universal-sync' ); ?></li>
 						<li><?php esc_html_e( 'Click Deploy → New deployment → Web app. Set "Execute as: Me" and "Who has access: Anyone". Deploy.', 'wp-sheets-universal-sync' ); ?></li>
-						<li><?php esc_html_e( 'Copy the Web App URL (ends with /exec), paste it in Settings, choose "Apps Script Webhook URL", and save.', 'wp-sheets-universal-sync' ); ?></li>
+						<li><?php esc_html_e( 'Copy the Web App URL (ends with /exec), paste it in Settings, choose "Apps Script Webhook URL", and save. Then paste the Webhook shared secret from Settings into the script and deploy again.', 'wp-sheets-universal-sync' ); ?></li>
 						<li><?php esc_html_e( 'The Google account that deployed the script must be able to edit the sheet. If the sheet belongs to another account, share it with your account as Editor.', 'wp-sheets-universal-sync' ); ?></li>
 						<li><?php esc_html_e( 'The Spreadsheet ID is the text in the sheet URL between /d/ and /edit. Copy it from the sheet address bar. Check that the tab name exists in that sheet.', 'wp-sheets-universal-sync' ); ?></li>
 					</ol>
@@ -2245,6 +2273,10 @@ class WPSUS_Admin_UI {
 		<div class="wrap wpsus-app">
 			<?php $this->render_topbar( WPSUS_Settings::LOGS_SLUG ); ?>
 			<?php $this->page_head( __( 'Sync Logs', 'wp-sheets-universal-sync' ), __( 'Errors from Google Sheets, forms, Email / SMTP, the plugin, AI, security and WordPress.', 'wp-sheets-universal-sync' ) ); ?>
+
+			<?php if ( ! defined( 'WPSUS_LOG_KEY' ) ) : ?>
+				<div class="wpsus-alert wpsus-alert--error" role="alert"><p><?php esc_html_e( 'The log signing key is stored in the database. For stronger protection, add define( "WPSUS_LOG_KEY", "a long random secret" ) in wp-config.php before you collect logs.', 'wp-sheets-universal-sync' ); ?></p></div>
+			<?php endif; ?>
 
 			<?php if ( 'resend' === $notice ) : ?>
 				<?php
@@ -2851,6 +2883,11 @@ class WPSUS_Admin_UI {
 					<div class="wpsus-field">
 						<label for="wpsus-wiz-webhook"><?php esc_html_e( 'Apps Script Web App URL', 'wp-sheets-universal-sync' ); ?></label>
 						<input type="url" id="wpsus-wiz-webhook" class="code" name="wpsus_settings[webhook_url]" value="<?php echo esc_attr( (string) $settings['webhook_url'] ); ?>" placeholder="https://script.google.com/macros/s/.../exec" />
+					</div>
+					<div class="wpsus-field">
+						<label for="wpsus-wiz-webhook-secret"><?php esc_html_e( 'Webhook shared secret', 'wp-sheets-universal-sync' ); ?></label>
+						<input type="text" id="wpsus-wiz-webhook-secret" class="code" name="wpsus_settings[webhook_secret]" value="<?php echo esc_attr( isset( $settings['webhook_secret'] ) ? (string) $settings['webhook_secret'] : '' ); ?>" autocomplete="off" spellcheck="false" placeholder="<?php esc_attr_e( 'Generated on save', 'wp-sheets-universal-sync' ); ?>" />
+						<p class="description"><?php esc_html_e( 'Copy this value into SHARED_SECRET in the Apps Script code. Leave blank to keep it.', 'wp-sheets-universal-sync' ); ?></p>
 					</div>
 				</div>
 

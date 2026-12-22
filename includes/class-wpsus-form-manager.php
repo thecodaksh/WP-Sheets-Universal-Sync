@@ -183,10 +183,36 @@ class WPSUS_Form_Manager {
 	 */
 	public function handle_submission( $provider_slug, array $submission ) {
 		try {
+			if ( $this->is_rate_limited( $provider_slug ) ) {
+				return;
+			}
 			$this->engine->process( $provider_slug, $submission );
 		} catch ( Throwable $e ) {
 			$this->log_failure( $provider_slug, $submission, $e->getMessage() );
 		}
+	}
+
+	/**
+	 * Limit public form submissions per IP and provider. The form itself still
+	 * submits. Extra events are skipped before they reach the API or retry queue.
+	 *
+	 * @param string $provider_slug Provider slug.
+	 * @return bool True when the request must be skipped.
+	 */
+	private function is_rate_limited( $provider_slug ) {
+		$limit = (int) apply_filters( 'wpsus_submission_rate_limit', 100 );
+		if ( $limit <= 0 ) {
+			return false;
+		}
+		$ip     = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( (string) $_SERVER['REMOTE_ADDR'] ) ) : 'unknown';
+		$window = 5 * MINUTE_IN_SECONDS;
+		$key    = 'wpsus_rl_' . md5( sanitize_key( (string) $provider_slug ) . '|' . $ip );
+		$count  = (int) get_transient( $key );
+		if ( $count >= $limit ) {
+			return true;
+		}
+		set_transient( $key, $count + 1, $window );
+		return false;
 	}
 
 	/**

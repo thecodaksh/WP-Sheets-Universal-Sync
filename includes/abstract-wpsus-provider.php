@@ -126,14 +126,7 @@ abstract class WPSUS_Abstract_Provider implements WPSUS_Form_Provider_Interface 
 	protected function stringify_value( $value ) {
 		if ( is_array( $value ) || is_object( $value ) ) {
 			$flat = array();
-			array_walk_recursive(
-				$value,
-				static function ( $item ) use ( &$flat ) {
-					if ( is_scalar( $item ) ) {
-						$flat[] = (string) $item;
-					}
-				}
-			);
+			$this->flatten_values( $value, $flat );
 			return trim( wp_strip_all_tags( implode( ', ', $flat ) ) );
 		}
 
@@ -142,6 +135,26 @@ abstract class WPSUS_Abstract_Provider implements WPSUS_Form_Provider_Interface 
 		}
 
 		return trim( wp_strip_all_tags( (string) $value ) );
+	}
+
+	/**
+	 * Flatten nested arrays and objects into a list of scalar strings.
+	 *
+	 * @param mixed $value Value to walk.
+	 * @param array $flat  Output list (by reference).
+	 * @return void
+	 */
+	private function flatten_values( $value, array &$flat ) {
+		if ( is_array( $value ) || is_object( $value ) ) {
+			foreach ( $value as $item ) {
+				$this->flatten_values( $item, $flat );
+			}
+			return;
+		}
+
+		if ( is_scalar( $value ) ) {
+			$flat[] = (string) $value;
+		}
 	}
 
 	/**
