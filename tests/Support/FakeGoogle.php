@@ -613,25 +613,39 @@ class FakeGoogle {
 					unset( $row );
 				}
 			} elseif ( isset( $request['moveDimension'] ) ) {
-				$move     = $request['moveDimension'];
-				$start    = (int) $move['startIndex'];
-				$dest     = isset( $move['destinationIndex'] ) ? (int) $move['destinationIndex'] : $start;
-				foreach ( self::$sheets[ $sid ] as $tab => &$info ) {
+				$move   = $request['moveDimension'];
+				$source = isset( $move['source'] ) && is_array( $move['source'] ) ? $move['source'] : null;
+				if ( null === $source || ! isset( $source['sheetId'], $source['dimension'], $source['startIndex'], $source['endIndex'] ) ) {
+					return self::respond( 400, array( 'error' => array( 'message' => 'Invalid value at MoveDimensionRequest.source: the sheet ID, dimension, start index and end index are required.' ) ) );
+				}
+				$tab = self::tab_by_id( $sid, (int) $source['sheetId'] );
+				if ( null === $tab ) {
+					return self::respond( 400, array( 'error' => array( 'message' => 'Sheet ID not found.' ) ) );
+				}
+				$start = (int) $source['startIndex'];
+				$end   = max( $start + 1, (int) $source['endIndex'] );
+				$dest  = isset( $move['destinationIndex'] ) ? (int) $move['destinationIndex'] : $start;
+				$move  = $dest > $start ? $dest - ( $end - $start ) : $dest;
+				if ( 'ROWS' === $source['dimension'] ) {
+					$rows  =& self::$sheets[ $sid ][ $tab ]['rows'];
+					$moved = array_splice( $rows, $start, $end - $start );
+					array_splice( $rows, $move, 0, $moved );
+				} else {
+					$rows =& self::$sheets[ $sid ][ $tab ]['rows'];
 					$width = 0;
-					foreach ( $info['rows'] as $row ) {
+					foreach ( $rows as $row ) {
 						$width = max( $width, count( $row ) );
 					}
-					$insert = $dest > $start ? $dest - 1 : $dest;
-					foreach ( $info['rows'] as &$row ) {
+					foreach ( $rows as &$row ) {
 						while ( count( $row ) < $width ) {
 							$row[] = '';
 						}
-						$moved = array_splice( $row, $start, 1 );
-						array_splice( $row, $insert, 0, $moved );
+						$moved = array_splice( $row, $start, $end - $start );
+						array_splice( $row, $move, 0, $moved );
 					}
 					unset( $row );
 				}
-				unset( $info );
+				unset( $rows );
 			}
 		}
 

@@ -1276,9 +1276,12 @@ class WPSUS_Google_Sheets {
 						'requests' => array(
 							array(
 								'moveDimension' => array(
-									'dimension'        => 'COLUMNS',
-									'startIndex'       => $index,
-									'endIndex'         => $index + 1,
+									'source'           => array(
+										'sheetId'    => (int) $sheet_id,
+										'dimension'  => 'COLUMNS',
+										'startIndex' => $index,
+										'endIndex'   => $index + 1,
+									),
 									'destinationIndex' => $destination,
 								),
 							),

@@ -130,6 +130,7 @@ This plugin connects to outside services only to send form data to the destinati
 * Gravity Forms: editing an entry updates its sheet row (through `gform_post_update_entry` and `gform_after_update_entry`), and deleting an entry deletes its row (`gform_delete_entry`). Entry edits never append a new row.
 * Delete and update failures go to the retry queue with their own job type, so the 5-minute, 30-minute and 2-hour retries also finish a failed row delete or edit.
 * Sync Logs show clear messages for appended, updated, deleted and not-found rows. Rules with an empty lookup column keep the old append-only behaviour. Webhook mode cannot update or delete rows.
+* Sheet Columns: moving a column now targets only the selected tab and uses the current Google Sheets API request format (`moveDimension.source`).
 * Rules saved before 1.9.0 get the default `_wpsus_id` lookup column. Clear the field to turn it off.
 
 = 1.8.0 =

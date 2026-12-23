@@ -531,9 +531,10 @@ class GoogleSheetsIntegrationTest extends TestCase {
 		$this->assertSame( array( 'E-mail', 'Name', 'Phone', 'City' ), $moved );
 		$this->assertSame( 1, FakeGoogle::count( 'move' ) );
 		$move_body = FakeGoogle::requests_for( 'move' )[0]['body']['requests'][0]['moveDimension'];
-		$this->assertSame( 'COLUMNS', $move_body['dimension'] );
-		$this->assertSame( 0, $move_body['startIndex'] );
-		$this->assertSame( 1, $move_body['endIndex'] );
+		$this->assertSame( 'COLUMNS', $move_body['source']['dimension'] );
+		$this->assertSame( 0, $move_body['source']['sheetId'], 'Move must target the sheet ID of the selected tab.' );
+		$this->assertSame( 0, $move_body['source']['startIndex'] );
+		$this->assertSame( 1, $move_body['source']['endIndex'] );
 		$this->assertSame( 2, $move_body['destinationIndex'] );
 
 		$deleted = $this->sheets->delete_column( self::SID, 'Sheet1', 2 );

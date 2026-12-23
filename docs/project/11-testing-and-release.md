@@ -4,10 +4,10 @@
 
 - Location: `tests/` in the plugin folder.
   - `tests/Unit/` — 66 tests, 270 assertions: row keys, settings sanitizers, retry backoff and helpers, sync engine helpers, Google Sheets helpers, AI, provider base.
-  - `tests/Integration/` — 103 tests, 864 assertions: Google Sheets API + webhook + service account JWT, sync engine (upsert, dedupe, update/delete, lost reply), retry queue (timeline, resend, alerts, prune, rule resolution), provider hooks (CF7, WPForms, Ninja Forms, Elementor, Gravity Forms), signed logs + system log listeners, admin pages (rules, wizard, logs, summary, settings, help).
+  - `tests/Integration/` — 104 tests, 1,162 assertions: Google Sheets API + webhook + service account JWT, sync engine (upsert, dedupe, update/delete, lost reply), retry queue (timeline, resend, alerts, prune, rule resolution), provider hooks (CF7, WPForms, Ninja Forms, Elementor, Gravity Forms), signed logs + system log listeners, admin pages (rules, wizard, logs, summary, settings, help), and the A to Z full journey test.
   - `tests/Support/` — shared `TestCase` (snapshots/restores options, log rows, queue rows, transients), `FakeGoogle` HTTP fake with failure injection, fake third-party classes.
 - Command: `php -d mysqli.default_port=<mysql-port> <path-to-phpunit.phar>` from the plugin folder (PHPUnit 10.5 phar, no Composer install needed). `--testsuite Unit` or `--testsuite Integration` runs one suite.
-- Result (22 December 2026): **169 tests, 1,134 assertions, OK**.
+- Result (23 December 2026): **170 tests, 1,432 assertions, OK**.
 - The suite runs inside the real local WordPress (`wp-load.php`) and shares its database. `tests/Support/TestCase.php` restores watched options directly in the database (bypassing sanitize filters), removes new log/queue rows and new `wpsus_*` transients in `tearDown()`. It never calls real Google endpoints: `FakeGoogle` intercepts `pre_http_request` and `fakeMail()` intercepts `pre_wp_mail`.
 - Test-driven fixes found and fixed while writing tests:
   1. `WPSUS_Abstract_Provider::stringify_value()` did not flatten nested arrays/objects (now recursive `flatten_values()`).
@@ -15,9 +15,31 @@
   3. Update-only sync wrote a new header row even when no sheet row matched; `sync_lookup_row()` now returns `not_found` before writing headers.
   4. `WPSUS_Retry_Queue::resolve_rule()` sent retries to the wrong spreadsheet when two rules shared provider/form/tab pattern, and logged the old spreadsheet ID after a rule fix; it now prefers the matching destination, falls back to a single matching rule, and logs the resolved spreadsheet ID.
   5. `WPSUS_Sync_Log::get_logs()` turned negative limit/offset into positive values through `absint()`; it now clamps them with `(int)`.
+  6. `WPSUS_Google_Sheets::move_column()` sent the old top-level `moveDimension` fields (`dimension`, `startIndex`, `endIndex`) with no `source` range. The fake sheet moved the column on every tab, and the current Google Sheets API needs `source` (`sheetId`, `dimension`, `startIndex`, `endIndex`) plus `destinationIndex`. It now sends `source` for the selected tab's `sheetId`. `FakeGoogle::handle_batch()` checks `source` and moves the column only on that tab.
 - Test harness lesson: a test that calls `WPSUS_Settings::register_settings()` adds a process-wide `sanitize_option_wpsus_settings` filter. `AdminUiIntegrationTest` removes it with `unregister_setting()` in `tearDown()`, and option restore writes raw rows so saved live settings can never be filtered or changed by a test.
 
 ## What was checked (up to 1.9.0)
+
+### A to Z journey test (23 December 2026)
+
+- New file `tests/Integration/EndToEndJourneyTest.php`, method `test_a_to_z_full_plugin_journey` (1 test, 294 assertions). The full suite is **170 tests, 1,432 assertions, OK**.
+- One in-process trip through the plugin in user order, with one real Contact Form 7 form newly created by the test:
+  - **A. Install and activation:** plugin version, DB versions, log/queue tables, cron events, default options, admin menu pages, clean log signature check.
+  - **B. Setup Wizard steps 1 to 6:** every step renders; step 2 connection choices and saved Service Account email; step 4 rule form; step 6 summary.
+  - **C. Service Account save:** real sanitizer validation (invalid JSON kept previous value, bad email shows error), saved email read back, key hidden in page HTML, valid key saved, token cached from a real RSA key JWT signature.
+  - **D. Real CF7 form and pickers:** created a real CF7 form with fields, checked `get_form_fields`, `wpsus_get_forms` and `wpsus_get_fields` AJAX replies, and rejected a bad nonce.
+  - **E. Test row and sheet tools:** send-test AJAX, create spreadsheet, add tab, list tabs/spreadsheets, list columns, add/rename/move/delete column, view sheet, CSV download (with formula escaping), clear data with keep-header option.
+  - **F. Sync rule:** saved one rule through `sanitize_rules()` (`{form_title} ({form_id})`, auto-create tab, auto-map, lookup column `_wpsus_id`, timestamp/page URL/form source), and confirmed bad rules are dropped.
+  - **G. Real CF7 submission:** CF7 saved and submitted the form in-process; the `wpcf7_mail_sent` hook ran the provider, sync engine, and FakeGoogle. Checked JWT token request, tab creation, exact headers, one data row, row values, hash row key, success log fields, no queue row, captured CF7 mail, and log signatures.
+  - **H. Lost reply and retry:** Google wrote the row and returned HTTP 500. The plugin queued the row, logged Retry 1 of 3, sent one alert email, and a due retry updated the existing row with no duplicate and a clear success log.
+  - **I. Row identity:** a new entry appends with key `cf7-form-entry`; the same entry updates in place; `process_update()` updates after an edit; `process_delete()` removes the row and keeps other rows.
+  - **J. Webhook mode:** checked the POST URL and payload, formula escaping (`=SUM(1,1)` becomes `'=SUM(1,1)`), HMAC `X-WPSUS-Signature`, success log, and API-only errors for columns/create.
+  - **K. Admin pages:** Summary, Sync Rules (saved rule, tab pattern, lookup input), Settings (saved email, checklists, no private key), Help (developer/support details, Mode A), Logs (all, filtered, empty, verified notice), and wizard steps 4 and 6 render with the real saved state.
+  - **L. Security:** wrong AJAX nonce is blocked and logged as a security event, bad Spreadsheet ID is rejected, logged-out visitors see no admin page output, and the valid rule stays saved.
+  - **M. Final state:** all log rows pass signature verification and no pending retry rows remain.
+- The test drives AJAX handlers in-process. It defines `DOING_AJAX` and replaces all `wp_die_*` handlers with one that throws, so `wp_send_json()` cannot kill PHPUnit. It sets `$_POST`/`$_REQUEST` for nonce checks, creates and submits a real CF7 form with `_wpcf7*` keys, a REST nonce, and a real-length User-Agent (CF7 marks a short agent as spam), and resets `WPCF7_Submission::$instance` before each submit.
+- The test does not call real Google endpoints or send real mail (`FakeGoogle`, `pre_http_request`, and `pre_wp_mail` capture all calls).
+- Found while writing the test: the `move_column()` bug listed above. Fixed in `includes/class-wpsus-google-sheets.php`, `tests/Support/FakeGoogle.php`, and `tests/Integration/GoogleSheetsIntegrationTest.php`.
 
 ### 1.9.0 — row lookup column, update/delete, dedupe on retry
 
@@ -237,7 +259,6 @@ Check: ZIP opens, top folder is `wp-sheets-universal-sync/`, header version matc
 | 1.6.2 | Sync Rules: Google spreadsheet picker and tab picker with manual fallback; Drive read-only scope added for OAuth and Service Account tokens. |
 | 1.7.0 | Reliability: retry queue (5 min / 30 min / 2 h), Resend button on failed log rows, failure alert email setting, 429/5xx busy errors, 10-minute row 1 header cache, `queue_id` log column. |
 | 1.8.0 | Setup ease: Service Account JSON quick start (wizard preselect), saved service account email with Copy email button, Google Cloud Setup Checklist card with direct links for all modes, Copy URI in OAuth checklists, Help mode links. |
-| 1.9.0 | Row identity: stable row key per submission; rule lookup column (default `_wpsus_id`); upsert instead of duplicate append on retry/resend; update row on entry edit and delete row on entry delete (Gravity Forms hooks); retry queue job types sync/update/delete; clear log messages. Automated PHPUnit suite added (168 tests). |
-| 1.9.0 | Row identity: stable row key per submission; rule lookup column (default `_wpsus_id`); upsert instead of duplicate append on retry/resend; update row on entry edit and delete row on entry delete (Gravity Forms hooks); retry queue job types sync/update/delete; clear log messages. |
+| 1.9.0 | Row identity: stable row key per submission; rule lookup column (default `_wpsus_id`); upsert instead of duplicate append on retry/resend; update row on entry edit and delete row on entry delete (Gravity Forms hooks); retry queue job types sync/update/delete; clear log messages; column move fix. Automated PHPUnit suite added (170 tests, including the A to Z journey test). |
 
 Full changelog is in `readme.txt`.
