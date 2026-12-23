@@ -24,6 +24,7 @@ They are written in simple English.
 | [12-troubleshooting.md](12-troubleshooting.md) | Common errors and fixes. |
 | [13-freemium-strategy.md](13-freemium-strategy.md) | Freemium model, competitor prices (Dec 2026), Pro features, selling plan. |
 | [14-competitive-rnd.md](14-competitive-rnd.md) | Deep R&D: competitor strengths, our strengths, gaps scored, priority roadmap (Dec 2026). |
+| [15-license-protection-rnd.md](15-license-protection-rnd.md) | R&D: how Elementor Pro licensing works, how nulled copies beat it, and our three-layer protection plan (Dec 2026). |
 
 ## Quick facts
 
@@ -37,4 +38,4 @@ They are written in simple English.
 - Admin capability: `manage_options`
 - REST route: none. The plugin has no REST endpoint.
 - Public hooks: `wpsus_register_providers`, `wpsus_log_system_error`
-- Automated tests: PHPUnit 10 suite in `tests/` (168 tests). See [11-testing-and-release.md](11-testing-and-release.md).
+- Automated tests: PHPUnit 10 suite in `tests/` (192 tests). See [11-testing-and-release.md](11-testing-and-release.md).

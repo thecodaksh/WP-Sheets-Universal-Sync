@@ -10,6 +10,7 @@
 | `wpsus_wizard` | no | `{completed: 0\|1, step: 1..6}` | Wizard state |
 | `wpsus_db_version` | no | `1.2.0` | Log table version |
 | `wpsus_queue_db_version` | no | `1.0.0` | Retry queue table version |
+| `wpsus_entries_db_version` | no | `1.0.0` | Entries table version |
 | `wpsus_log_key` | no | 64 hex chars | Log signing key (skipped when `WPSUS_LOG_KEY` is set) |
 | `wpsus_oauth` | no | `{access_token, expires_at, refresh_token, email, connected_at}` | Google OAuth tokens |
 
@@ -82,6 +83,9 @@ Created on activation and checked on version change (`WPSUS_Sync_Log::maybe_upgr
 `{prefix}wpsus_queue` — retry queue. Columns: `id`, `provider`, `form_id`, `form_title`, `spreadsheet_id`, `sheet_name`, `payload` (JSON of `{rule, submission, op}` where `op` is `sync`, `update` or `delete`; old rows without `op` run as `sync`), `status` (`pending` / `done` / `failed`), `attempts`, `max_attempts`, `next_attempt_at` (UTC), `last_error`, `created_at`, `updated_at` (UTC).
 Created by `WPSUS_Retry_Queue::create_table()` on activation and on version change (`maybe_upgrade()`). See [07-logs-and-monitoring.md](07-logs-and-monitoring.md).
 
+`{prefix}wpsus_entries` — entries data layer (Phase 0). Columns: `id`, `provider`, `form_id`, `form_title`, `entry_id`, `row_key` (stable row key), `page_url`, `fields` (JSON of field values), `field_labels` (JSON of field labels), `submitted_at` (UTC), `status` (`pending` / `synced` / `failed`), `message` (first sync error, empty when synced), `rules_total`, `rules_failed`, `created_at`, `updated_at` (UTC).
+Created by `WPSUS_Entries::create_table()` on activation and on version change (`maybe_upgrade()`). The sync engine saves one row for every submission that matches at least one enabled rule (`WPSUS_Entries::add()`), before the first send. `record_sync()` sets the status after the first try. A successful retry or Resend calls `record_retry_success()`; the entry becomes `synced` when no failed rules remain. Field values are cleaned, each value is capped at 5000 characters, and at most 200 fields are kept per entry. Rows stay on the site, are capped at the newest 5000 rows (filter `wpsus_entries_max_rows`), and are removed on uninstall. Free plugin: storage and reads only, no lock.
+
 ## Constants
 
 | Constant | Set where | Value |
@@ -122,6 +126,15 @@ do_action( 'wpsus_log_system_error', $message, $source = 'plugin', $provider = '
 ```
 
 Writes one failed row to Sync Logs through `WPSUS_System_Log::log_external()`. Throttled.
+
+### Licence filters (Phase 0, no network calls)
+
+`WPSUS_License` is Free by default. It makes no network calls, caches nothing, and nothing in the Free plugin uses `can()` to hide a screen.
+
+- `wpsus_license_state` (filter) — receives `{plan, features, expires_at, source}` and returns the same keys, plus an optional `is_pro` override. Default: `plan = free`, `features = []`, `expires_at = 0`, `source = free`. `is_pro` is derived from the plan (a paid plan is Pro) unless the returned array sets `is_pro` itself. Plans: `free`, `pro`, `agency`; other values become `free`. An `expires_at` in the past turns the site back to `free`. `features` lists single Pro feature slugs and is dropped when the plan is not active. Empty `features` with a paid plan means all Pro features. A Freemius build can hook here later.
+- `wpsus_license_pro_features` (filter) — Pro feature slugs. Defaults: `oauth_one_click`, `two_way_sync`, `entries_page`, `multi_destination`, `woocommerce_sync`, `conditional_logic`, `extra_providers`, `sheet_tools_advanced`, `log_export`, `priority_support`. A Pro add-on can add its own.
+- `wpsus_license_can` (filter) — `(bool $allowed, string $feature, array $state)`. `WPSUS_License::can( $feature )` returns true for every slug that is not a Pro feature. A Pro feature needs an active paid plan and, when the plan lists single features, its place in that list.
+- `wpsus_entries_max_rows` (filter) — Entries row cap for pruning. Default `5000`.
 
 ## WordPress hooks used by the plugin
 
@@ -170,3 +183,5 @@ Form provider hooks and system log hooks are listed in [04-form-providers.md](04
 | `WPSUS_System_Log` | `class-wpsus-system-log.php` | Error listeners and throttling |
 | `WPSUS_AI` | `class-wpsus-ai.php` | AI settings, endpoint check, summary request |
 | `WPSUS_Retry_Queue` | `class-wpsus-retry-queue.php` | Failed-row queue, retries, Resend, failure alert emails |
+| `WPSUS_License` | `class-wpsus-license.php` | Licence state wrapper: Free by default, `can()`, filter hooks for Freemius later |
+| `WPSUS_Entries` | `class-wpsus-entries.php` | Entries table: add, get, sync status updates, filtered list, counts, pruning |

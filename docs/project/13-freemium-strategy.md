@@ -278,7 +278,8 @@ Simple example of the math: 5,000 activated installs × 2% conversion × $79 = $
 - **Prices:** Pro $49/yr launch, $79/yr regular (1 site); $149/yr 5 sites; Agency $199/yr 25 sites; lifetime $249 only as an option.
 - **Promise to keep:** core sync is free forever, no per-row fees, your data stays on your site and your Google account.
 - **First build:** the licence stub + Entries data layer + OAuth one-click connect + failure alerts/retry. Then launch.
-- **Next step for this plugin:** update `readme.txt` copy so it no longer promises "everything is free", and start Phase 0 (`WPSUS_License` stub + Entries data layer).
+- **Next step for this plugin:** update `readme.txt` copy so it no longer promises "everything is free", then start Phase 1.
+- **Phase 0 status (23 December 2026):** done. `WPSUS_License` wrapper added (Free by default, filter hooks ready for Freemius, no network calls) and the Entries data layer is built (`wpsus_entries` table, sync engine saves every matched submission, retry success updates the entry). Nothing is locked in the Free plugin. See `09-data-model-and-hooks.md`, `11-testing-and-release.md`, and `15-license-protection-rnd.md`. Readme copy change for the Pro split is still open.
 
 ---
 

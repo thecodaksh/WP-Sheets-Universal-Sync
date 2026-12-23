@@ -29,6 +29,7 @@ class WPSUS_Sync_Engine {
 	 * Process one normalized submission.
 	 *
 	 * This method never throws to the caller; all failures go to the sync log.
+	 * The submission is also saved in the Entries table for matched rules.
 	 *
 	 * @param string $provider_slug Provider slug, e.g. "cf7".
 	 * @param array  $submission    Normalized submission.
@@ -46,6 +47,7 @@ class WPSUS_Sync_Engine {
 			$submission['row_id'] = self::build_row_key( $submission );
 		}
 
+		$matched = array();
 		foreach ( $rules as $rule ) {
 			if ( ! is_array( $rule ) || empty( $rule['enabled'] ) ) {
 				continue;
@@ -56,8 +58,33 @@ class WPSUS_Sync_Engine {
 			if ( ! $this->form_matches( $rule, $submission ) ) {
 				continue;
 			}
+			$matched[] = $rule;
+		}
 
-			$this->sync_to_rule( $rule, $submission );
+		if ( empty( $matched ) ) {
+			return;
+		}
+
+		// Save the entry for the Entries list. A failed save never blocks sync.
+		$entry_db_id = WPSUS_Entries::add( $submission );
+		if ( $entry_db_id > 0 ) {
+			$submission['entry_db_id'] = $entry_db_id;
+		}
+
+		$failed      = 0;
+		$first_error = '';
+		foreach ( $matched as $rule ) {
+			$result = $this->sync_to_rule( $rule, $submission );
+			if ( true !== $result ) {
+				$failed++;
+				if ( '' === $first_error ) {
+					$first_error = (string) $result;
+				}
+			}
+		}
+
+		if ( $entry_db_id > 0 ) {
+			WPSUS_Entries::record_sync( $entry_db_id, count( $matched ), $failed, $first_error );
 		}
 	}
 
@@ -127,7 +154,7 @@ class WPSUS_Sync_Engine {
 	 *
 	 * @param array $rule       Rule settings.
 	 * @param array $submission Normalized submission.
-	 * @return void
+	 * @return true|string True on success, or the error message on failure.
 	 */
 	private function sync_to_rule( array $rule, array $submission ) {
 		$spreadsheet_id = isset( $rule['spreadsheet_id'] ) ? trim( (string) $rule['spreadsheet_id'] ) : '';
@@ -159,6 +186,8 @@ class WPSUS_Sync_Engine {
 						: __( 'Row appended successfully.', 'wp-sheets-universal-sync' ),
 				)
 			);
+
+			return true;
 		} catch ( Throwable $e ) {
 			$error    = $e->getMessage();
 			$queue_id = WPSUS_Retry_Queue::enqueue( $rule, $submission, $error, $sheet_name );
@@ -205,6 +234,8 @@ class WPSUS_Sync_Engine {
 					)
 				);
 			}
+
+			return $error;
 		}
 	}
 

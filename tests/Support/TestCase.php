@@ -12,6 +12,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 use PHPUnit\Framework\TestCase as PHPUnitTestCase;
+use WPSUS_Entries;
 use WPSUS_Retry_Queue;
 use WPSUS_Settings;
 use WPSUS_Sync_Log;
@@ -45,6 +46,13 @@ abstract class TestCase extends PHPUnitTestCase {
 	protected $queue_table;
 
 	/**
+	 * Entries table name.
+	 *
+	 * @var string
+	 */
+	protected $entries_table;
+
+	/**
 	 * Max log ID before the test.
 	 *
 	 * @var int
@@ -57,6 +65,13 @@ abstract class TestCase extends PHPUnitTestCase {
 	 * @var int
 	 */
 	protected $max_queue_id = 0;
+
+	/**
+	 * Max entry ID before the test.
+	 *
+	 * @var int
+	 */
+	protected $max_entry_id = 0;
 
 	/**
 	 * Snapshot of plugin-related options.
@@ -123,10 +138,12 @@ abstract class TestCase extends PHPUnitTestCase {
 		$this->wpdb                                      = $wpdb;
 		$this->log_table                                 = WPSUS_Sync_Log::table_name();
 		$this->queue_table                               = WPSUS_Retry_Queue::table_name();
+		$this->entries_table                             = WPSUS_Entries::table_name();
 		$this->previous_settings_errors                  = isset( $wp_settings_errors ) ? $wp_settings_errors : null;
 		$wp_settings_errors                              = array();
 		$this->max_log_id                                = (int) $wpdb->get_var( "SELECT MAX(id) FROM {$this->log_table}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		$this->max_queue_id                              = (int) $wpdb->get_var( "SELECT MAX(id) FROM {$this->queue_table}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$this->max_entry_id                              = (int) $wpdb->get_var( "SELECT MAX(id) FROM {$this->entries_table}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		$this->previous_user                             = get_current_user_id();
 		wp_set_current_user( 1 );
 		$this->option_snapshot                          = $this->snapshot_options();
@@ -149,6 +166,7 @@ abstract class TestCase extends PHPUnitTestCase {
 		// Remove rows created by this test.
 		$this->wpdb->query( $this->wpdb->prepare( "DELETE FROM {$this->log_table} WHERE id > %d", $this->max_log_id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		$this->wpdb->query( $this->wpdb->prepare( "DELETE FROM {$this->queue_table} WHERE id > %d", $this->max_queue_id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$this->wpdb->query( $this->wpdb->prepare( "DELETE FROM {$this->entries_table} WHERE id > %d", $this->max_entry_id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 
 		// Remove transients created by this test.
 		foreach ( $this->current_transient_keys() as $key ) {

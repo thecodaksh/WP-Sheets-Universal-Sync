@@ -24,8 +24,8 @@ Every file in `wp-content/plugins/wp-sheets-universal-sync/`.
 | `tests/Support/FakeGoogle.php` | In-memory fake for Google Sheets, Drive list, and OAuth token HTTP endpoints with failure injection and request log. |
 | `tests/Support/TestCase.php` | Base class: safe option/log/queue/transient snapshots, fixtures, HTTP and mail interception, settings-error helpers. |
 | `tests/Support/globals.php` | Fake `GFAPI`, `WPCF7_Submission`, `WPCF7_ContactForm`, `GFForms` guarded by `class_exists()`. |
-| `tests/Unit/*.php` | Unit tests: row key, settings sanitizers, retry queue helpers, sync engine helpers, Google Sheets helpers, AI, provider base. |
-| `tests/Integration/*.php` | Integration tests: Google Sheets, sync engine, retry queue, provider hooks, logs + system log, admin UI. |
+| `tests/Unit/*.php` | Unit tests: row key, settings sanitizers, retry queue helpers, sync engine helpers, Google Sheets helpers, AI, provider base, licence wrapper. |
+| `tests/Integration/*.php` | Integration tests: Google Sheets, sync engine, retry queue, entries data layer, provider hooks, logs + system log, admin UI, A to Z journey. |
 
 ## Assets
 
@@ -50,6 +50,8 @@ Every file in `wp-content/plugins/wp-sheets-universal-sync/`.
 | `includes/class-wpsus-google-oauth.php` | OAuth connect URL, callback, code exchange, token refresh, userinfo email, disconnect/revoke. |
 | `includes/class-wpsus-settings.php` | Settings registration and sanitize, rule sanitize, POST actions (save rules, clear/verify logs), AJAX for test/create/columns/sheet data. |
 | `includes/class-wpsus-admin-ui.php` | Menu pages, summaries, rules UI, settings cards, OAuth card, wizard, Help page, logs page, form/field AJAX. |
+| `includes/class-wpsus-license.php` | Licence wrapper: default Free state, `plan()`, `is_pro()`, `features()`, `can()`, filter hooks for a licence provider later. |
+| `includes/class-wpsus-entries.php` | Entries data layer: table, add, get, sync result updates, filtered list, counts, pruning. |
 | `includes/class-wpsus-sync-log.php` | Log table, key, signing, add/prune, verify, queries, counts. |
 | `includes/class-wpsus-system-log.php` | Mail, form, login, fatal error listeners; throttle; `wpsus_log_system_error`. |
 | `includes/class-wpsus-ai.php` | AI settings, endpoint validation, summary request. |

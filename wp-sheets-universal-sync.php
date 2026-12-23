@@ -28,8 +28,10 @@ define( 'WPSUS_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 // Core files.
 require_once WPSUS_PLUGIN_DIR . 'includes/interface-wpsus-form-provider.php';
 require_once WPSUS_PLUGIN_DIR . 'includes/abstract-wpsus-provider.php';
+require_once WPSUS_PLUGIN_DIR . 'includes/class-wpsus-license.php';
 require_once WPSUS_PLUGIN_DIR . 'includes/class-wpsus-sync-log.php';
 require_once WPSUS_PLUGIN_DIR . 'includes/class-wpsus-retry-queue.php';
+require_once WPSUS_PLUGIN_DIR . 'includes/class-wpsus-entries.php';
 require_once WPSUS_PLUGIN_DIR . 'includes/class-wpsus-system-log.php';
 require_once WPSUS_PLUGIN_DIR . 'includes/class-wpsus-ai.php';
 require_once WPSUS_PLUGIN_DIR . 'includes/class-wpsus-google-oauth.php';

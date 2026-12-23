@@ -125,6 +125,8 @@ final class WPSUS_Plugin {
 		WPSUS_Retry_Queue::create_table();
 		update_option( WPSUS_Retry_Queue::DB_OPTION, WPSUS_Retry_Queue::DB_VERSION, false );
 		WPSUS_Retry_Queue::schedule();
+
+		WPSUS_Entries::create_table();
 	}
 
 	/**
@@ -152,6 +154,7 @@ final class WPSUS_Plugin {
 		WPSUS_Sync_Log::maybe_upgrade();
 		WPSUS_Retry_Queue::init();
 		WPSUS_Retry_Queue::maybe_upgrade();
+		WPSUS_Entries::maybe_upgrade();
 		WPSUS_System_Log::init();
 	}
 

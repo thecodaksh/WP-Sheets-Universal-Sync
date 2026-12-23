@@ -441,6 +441,10 @@ class WPSUS_Retry_Queue {
 				)
 			);
 
+			if ( ! empty( $submission['entry_db_id'] ) ) {
+				WPSUS_Entries::record_retry_success( (int) $submission['entry_db_id'] );
+			}
+
 			$action  = is_array( $result ) && isset( $result['action'] ) ? (string) $result['action'] : 'appended';
 			$message = self::success_message( $op, $action, $attempts, $max );
 

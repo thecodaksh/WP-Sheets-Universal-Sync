@@ -30,6 +30,7 @@ if ( ! function_exists( 'wpsus_uninstall_site' ) ) {
 		delete_option( 'wpsus_log_key' );
 		delete_option( 'wpsus_oauth' );
 		delete_option( 'wpsus_queue_db_version' );
+		delete_option( 'wpsus_entries_db_version' );
 
 		wp_clear_scheduled_hook( 'wpsus_retry_event' );
 
@@ -56,6 +57,11 @@ if ( ! function_exists( 'wpsus_uninstall_site' ) ) {
 		$wpsus_queue_table = $wpdb->prefix . 'wpsus_queue';
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- uninstall table removal.
 		$wpdb->query( "DROP TABLE IF EXISTS {$wpsus_queue_table}" );
+
+		// Entries table.
+		$wpsus_entries_table = $wpdb->prefix . 'wpsus_entries';
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- uninstall table removal.
+		$wpdb->query( "DROP TABLE IF EXISTS {$wpsus_entries_table}" );
 	}
 }
 

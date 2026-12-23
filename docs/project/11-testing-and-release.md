@@ -3,12 +3,12 @@
 ## Automated test suite (PHPUnit)
 
 - Location: `tests/` in the plugin folder.
-  - `tests/Unit/` — 66 tests, 270 assertions: row keys, settings sanitizers, retry backoff and helpers, sync engine helpers, Google Sheets helpers, AI, provider base.
-  - `tests/Integration/` — 104 tests, 1,162 assertions: Google Sheets API + webhook + service account JWT, sync engine (upsert, dedupe, update/delete, lost reply), retry queue (timeline, resend, alerts, prune, rule resolution), provider hooks (CF7, WPForms, Ninja Forms, Elementor, Gravity Forms), signed logs + system log listeners, admin pages (rules, wizard, logs, summary, settings, help), and the A to Z full journey test.
-  - `tests/Support/` — shared `TestCase` (snapshots/restores options, log rows, queue rows, transients), `FakeGoogle` HTTP fake with failure injection, fake third-party classes.
+  - `tests/Unit/` — 76 tests, 348 assertions: row keys, settings sanitizers, retry backoff and helpers, sync engine helpers, Google Sheets helpers, AI, provider base, licence wrapper.
+  - `tests/Integration/` — 116 tests, 1,299 assertions: Google Sheets API + webhook + service account JWT, sync engine (upsert, dedupe, update/delete, lost reply), retry queue (timeline, resend, alerts, prune, rule resolution), entries data layer, provider hooks (CF7, WPForms, Ninja Forms, Elementor, Gravity Forms), signed logs + system log listeners, admin pages (rules, wizard, logs, summary, settings, help), and the A to Z full journey test.
+  - `tests/Support/` — shared `TestCase` (snapshots/restores options, log rows, queue rows, entry rows, transients), `FakeGoogle` HTTP fake with failure injection, fake third-party classes.
 - Command: `php -d mysqli.default_port=<mysql-port> <path-to-phpunit.phar>` from the plugin folder (PHPUnit 10.5 phar, no Composer install needed). `--testsuite Unit` or `--testsuite Integration` runs one suite.
-- Result (23 December 2026): **170 tests, 1,432 assertions, OK**.
-- The suite runs inside the real local WordPress (`wp-load.php`) and shares its database. `tests/Support/TestCase.php` restores watched options directly in the database (bypassing sanitize filters), removes new log/queue rows and new `wpsus_*` transients in `tearDown()`. It never calls real Google endpoints: `FakeGoogle` intercepts `pre_http_request` and `fakeMail()` intercepts `pre_wp_mail`.
+- Result (23 December 2026): **192 tests, 1,647 assertions, OK** (Unit 76 / 348, Integration 116 / 1,299).
+- The suite runs inside the real local WordPress (`wp-load.php`) and shares its database. `tests/Support/TestCase.php` restores watched options directly in the database (bypassing sanitize filters), removes new log/queue/entries rows and new `wpsus_*` transients in `tearDown()`. It never calls real Google endpoints: `FakeGoogle` intercepts `pre_http_request` and `fakeMail()` intercepts `pre_wp_mail`.
 - Test-driven fixes found and fixed while writing tests:
   1. `WPSUS_Abstract_Provider::stringify_value()` did not flatten nested arrays/objects (now recursive `flatten_values()`).
   2. Webhook mode entry edits/deletes queued retry jobs that can never succeed; `WPSUS_Sync_Engine::process_change()` now skips non-API modes.
@@ -19,6 +19,14 @@
 - Test harness lesson: a test that calls `WPSUS_Settings::register_settings()` adds a process-wide `sanitize_option_wpsus_settings` filter. `AdminUiIntegrationTest` removes it with `unregister_setting()` in `tearDown()`, and option restore writes raw rows so saved live settings can never be filtered or changed by a test.
 
 ## What was checked (up to 1.9.0)
+
+### Phase 0 — licence wrapper and Entries data layer (23 December 2026)
+
+- New files: `includes/class-wpsus-license.php`, `includes/class-wpsus-entries.php`, `tests/Unit/LicenseTest.php`, `tests/Integration/EntriesIntegrationTest.php` (22 new tests, 215 assertions). Full suite: **192 tests, 1,647 assertions, OK**.
+- `WPSUS_License` (10 unit tests): default state is Free (`plan = free`, `is_pro = false`, `features = []`, `source = free`); `can()` returns true for every slug that is not a Pro feature and false for Pro slugs without a licence; `wpsus_license_state` with `plan = pro` or `agency` enables Pro and all Pro features; a feature list limits `can()` to listed slugs and drops unknown/non-array values; `is_pro = false` keeps Free; unknown plan, non-array state, bad field types fall back to Free; past `expires_at` falls back to Free while a future date stays Pro; `wpsus_license_pro_features` adds slugs (duplicates and bad values dropped) and keeps the default list on bad filter output; `wpsus_license_can` can override one feature and receives clean args. No network call.
+- `WPSUS_Entries` (12 integration tests): table columns and `wpsus_entries_db_version` set by `maybe_upgrade()`; `add()` stores clean row (`form_title` tags removed, field tag text cleaned, nested value as JSON, ISO date to UTC MySQL date) and `get()` decodes `fields` and `field_labels`; caps: title 255, entry ID 100, row key unsafe chars removed, 200 fields, 5,000 characters per value, bad date and bad status fall back, empty submission saves; missing IDs return `null`; `record_sync()` sets `synced`/`failed`, counts and message, caps failed at total, cuts message to 2,000; `record_retry_success()` decrements failed rules, keeps `failed` with message while rules remain, sets `synced` and clears message at zero, never goes below zero; `get_entries()`/`count_entries()` filters (provider, form ID, status, search in fields/title/message, date from/to, paging, order, bad orderby/order fallback); `count_by_status()` keys; `prune()` with `wpsus_entries_max_rows` filter keeps newest rows (run only when the shared table has no live rows); sync engine stores one entry per matched submission as `synced` with `entry_db_id` not sent to the sheet; on append failure the entry is `failed` with HTTP 500 message and the retry payload keeps `entry_db_id`, then a successful retry sets it back to `synced`; with two rules one failed rule leaves the entry `failed` and one retry recovery sets it `synced`; no matching rule stores nothing and makes no HTTP call.
+- No feature is locked in the Free plugin and no admin screen changed. `uninstall.php` drops the new table and option (code checked; not run against the live database).
+- One full-suite run failed `GoogleSheetsHelpersTest::test_valid_webhook_url_accepts_only_script_google_com_exec` because `wp_http_validate_url()` does a live DNS check; it passed alone and on the next full run.
 
 ### A to Z journey test (23 December 2026)
 
