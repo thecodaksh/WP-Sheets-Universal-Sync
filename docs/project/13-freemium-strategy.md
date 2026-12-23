@@ -72,36 +72,46 @@ This doc covers:
 
 ## 3. Recommended model: open-core freemium
 
-The current plugin talks about being "100% free with unlimited rows". That is a good trust message, but it leaves no paid product. Change the promise to **"the core sync is free forever; pay for power tools"**, the same model SheetLink uses.
+The plugin used to say "100% free with unlimited rows". That was a good trust message, but it left no paid product. The promise is now **"the core sync is free forever; pay for power tools"**, the same model SheetLink uses.
 
-### Free (plugin on WordPress.org, GPL, unlimited sites)
+### Free (plugin on WordPress.org, GPL, unlimited sites) — shipped in 1.9.0
 
-Keep everything a site needs to sync forms to a sheet without limits:
+Everything already in the free plugin stays free. Do not take any of it back.
 
 - All 5 form providers: Contact Form 7, Elementor Pro Forms, WPForms, Gravity Forms, Ninja Forms.
-- Unlimited sync rules, unlimited forms, unlimited rows.
+- Unlimited sync rules, unlimited forms, unlimited rows. No per-row or per-submission fees.
 - Field mapping picker, automatic header mapping with field labels, `{form_title}` / `{form_id}` tab names, auto-create missing tab.
-- Apps Script Webhook and Service Account JSON connection modes.
-- Sync Logs: last 200 entries, source and status filters, search, signature check.
+- Row identity: lookup column (default `_wpsus_id`), update instead of duplicate append, Gravity Forms entry edit/delete sync.
+- All 3 connection modes: Apps Script Webhook, Service Account JSON, and Google account (OAuth 2.0) with the user's own Google Cloud app.
+- Reliability: retry queue (5 min / 30 min / 2 h), Resend button on failed log rows, optional failure alert email (at most one per hour).
+- Sheet tools: create spreadsheet, add tab, column editor, view / clear / CSV download, spreadsheet and tab pickers.
+- Sync Logs: last 2,000 rows, source and status filters, search, signature check, signature verify. Plus System error logging.
 - Send test row.
 - Optional AI summary with the user's own AI API key.
+- Multisite support.
 - Basic support through the WordPress.org forum.
 
-### Pro (recommended name: Sheets Sync Pro)
+### Pro (planned, separate add-on: Sheets Sync Pro)
+
+Sell new jobs, not removed limits. Every Pro item must be something the free plugin does not do today.
 
 | Feature | Why it sells |
 | --- | --- |
-| **Google account (OAuth 2.0) one-click connect from your own cloud app** | Removes the hardest setup step. You can also let Pro users use your pre-built Google OAuth client, so they do not need a Google Cloud project. This is a big upgrade trigger. |
-| **Two-way sync: edit or add a row in the sheet and update WordPress** | Sheets becomes a real database. Update form entries, mark leads as contacted, run actions on sheet edits. Strongest Pro feature for colleges and sales teams. |
-| **Built-in Entries list and table view in WordPress** | View, search, filter, export submissions inside the dashboard. The user asked for better list views. Make that the Pro "Entries" page. |
-| **Failure alerts and retry queue** | Email or webhook alert when a sync fails; automatic retry; no lost leads. This is the "sleep at night" feature. |
-| **Multi-destination routing** | Send one submission to several tabs, spreadsheets, or email. |
+| **Google account one-click connect with our shared Google app** | Removes the hardest setup step: no Google Cloud project. It needs our auth server, so the Google client secret never ships in the plugin (see `15-license-protection-rnd.md`). The user's own-app OAuth stays free as a fallback. |
+| **Entries page in WordPress** | List, search, filter (form, provider, date range, status), column picker, sorting, row detail, CSV export, and resend. The data layer ships in Free (Phase 0); the page is Pro only. |
+| **Two-way sync** | Edit or add a row in the sheet and update the WordPress entry (for example mark a lead as contacted). |
+| **Conditional logic per rule** | Only send rows that match field rules (equals, contains, is empty, number compare) and pick the destination per condition. |
 | **WooCommerce sync** | Orders and customers to Sheets. |
-| **Conditional logic** | Only send rows that match rules (for example, only paid or only a chosen course). |
 | **More form builders** | Fluent Forms, Formidable Forms, JetFormBuilder, Bricks, MetForm, HappyForms. |
-| **Advanced sheet tools** | Create spreadsheet and tabs, column editor, view / clear / download, CSV export, Google Drive file picker. |
-| **Full log retention and export** | Keep logs longer than the free limit, export to CSV. |
+| **Log export and longer retention** | CSV export of Sync Logs and keep more than the free 2,000 rows. |
 | **Priority support** | 1–2 business days. |
+
+Notes on the split:
+
+- Free already covers "multi-destination" through several rules on one form. Pro sells conditional routing, not a limit on rules.
+- Free already has the retry queue, failure alerts, own-app OAuth, and all sheet tools. Those are trust builders, not paywall items. Do not move them behind Pro.
+- The Pro add-on is a separate plugin that needs the Free plugin. The Free ZIP on WordPress.org has no Pro code and no locked screens (guideline 5).
+- `WPSUS_License` Pro feature slugs: `oauth_one_click`, `two_way_sync`, `entries_page`, `conditional_logic`, `woocommerce_sync`, `extra_providers`, `log_export`, `priority_support`. A Pro add-on can add its own with the `wpsus_license_pro_features` filter.
 
 ### Agency / Unlimited (later, after first sales)
 
@@ -130,25 +140,19 @@ Notes:
 
 - **AI Lead Scoring / AI Summary Pack**: $19–$29/mo. You pay the AI provider and manage usage. Keep the bring-your-own-key option in Pro so privacy-minded users stay happy.
 
-### What to change in the current copy
+### Copy status (updated 23 December 2026)
 
-The `readme.txt` today says:
+`readme.txt` and `README.md` now say:
 
-- "100% free with unlimited rows"
-- "Unlike freemium connectors that lock basic features behind expensive upgrades…"
-- FAQ: "The plugin has zero row limits and is completely free to use."
+> "Core sync is free forever: all 5 form plugins, unlimited rows, unlimited rules, retry queue, failure alerts, sheet tools, and all 3 connection modes. A Pro add-on is planned for power tools such as one-click Google connect, two-way sync, and an Entries list."
 
-Change these before Pro launch. The honest line for the new model is:
-
-> "Core sync is free forever: all 5 form plugins, unlimited rows, unlimited rules. Pro adds one-click Google connect, two-way sync, entries list, alerts, and more."
-
-Keep old promises for what stays free. Do not remove the unlimited rows promise.
+The readme FAQ has an "Is there a Pro version?" answer, and the old "100% free / completely free" wording is gone. Keep the unlimited rows promise. A Pro item must not remove anything listed in the Free section above.
 
 ---
 
 ## 4. What users will pay for (ranked)
 
-1. **Not losing a lead.** Alerts on failure, retry queue, delivery logs. A college admissions team loses real money when a form row does not reach the sheet.
+1. **Finding and acting on a lead.** The retry queue and alerts stay free as trust builders. Pro sells the Entries page (search, filter, export, resend) that turns the stored rows into a usable list.
 2. **Two-way sync and entries in WordPress.** Editing a sheet row or an entry inside WordPress is a new job the plugin does, not a limit removed.
 3. **Skipping setup pain.** One-click OAuth connect with a shared Google app. Service Account JSON is too hard for many site owners.
 4. **One tool for every form plugin.** Sites change form builders and agencies manage many. Extra providers (Fluent Forms, Formidable, JetFormBuilder) drive upgrades for agencies.
@@ -158,7 +162,7 @@ Keep old promises for what stays free. Do not remove the unlimited rows promise.
 Rules of thumb:
 
 - Price the Pro feature that **makes money or saves money**. Leave limits off the core sync path.
-- Put the upgrade trigger at the moment of pain: when a sync fails, show "Get email alerts on failure — Pro", when they open the Entries link, show a real preview.
+- Put the upgrade trigger only where the Pro job fits: on Sync Logs, "Export to CSV — Pro"; on the Pro add-on page, the Entries list preview. Never on a form or a sync path.
 - No nagging. Upgrade notices only on plugin pages, dismissible, and never blocking a form.
 
 ---
@@ -180,7 +184,7 @@ class WPSUS_License {
 
 - Wrap each Pro action on the server with `WPSUS_License::can()`, not only in JavaScript.
 - When the licence is missing or expired, the plugin falls back to Free. It must never stop form submission or lose a row.
-- Keep Pro code in the same plugin with Freemius gating, or in a separate add-on plugin. Same plugin is simpler; one ZIP, one update. Keep the free plugin on WordPress.org free of locked admin screens if the review rules require it; Freemius SDK supports this pattern.
+- Decision (23 December 2026): Pro is a **separate add-on plugin** that needs the Free plugin. The Free plugin stays clean for WordPress.org and keeps the Entries data layer; Pro adds the Entries page and the other Pro features. The two builds stay easy to tell apart, and the free ZIP has no Pro code or locked screens.
 
 ### Step 2: Freemius setup
 
@@ -194,9 +198,9 @@ class WPSUS_License {
 
 | Phase | Time | Deliverables |
 | --- | --- | --- |
-| **0. Prepare free** | 1–2 weeks | Change readme copy, add an upgrade page, add a `wpsus_license` stub, build Entries data layer. Confirm no regressions in Free. |
-| **1. Launch Pro** | 4–6 weeks | OAuth one-click connect (own Google app), failure alerts + retry queue, Entries list and table view (search, filter, export), full logs export. Price $49 launch / $79 regular. |
-| **2. Expand Pro** | 4–8 weeks | Two-way sync, conditional logic, multi-destination routing, WooCommerce sync, 5 extra form builders. |
+| **0. Prepare free** (done 23 Dec 2026) | — | Readme copy changed, `WPSUS_License` wrapper added, Entries data layer built. Nothing locked in Free. |
+| **1. Launch Pro** | 4–6 weeks | OAuth one-click connect (our Google app + auth server; start Google verification first), Entries page in the Pro add-on (search, filter, export), CSV export of Sync Logs. Price $49 launch / $79 regular. |
+| **2. Expand Pro** | 4–8 weeks | Two-way sync, conditional logic per rule, WooCommerce sync, 5 extra form builders. |
 | **3. Agency** | when asked | 25-site plan, network dashboard, white-label. |
 | **4. Hosted add-on** | after validation | AI lead scoring / summary pack at $19–$29/mo. |
 
@@ -209,7 +213,7 @@ Because list views are a product strength:
 - Column picker, sorting, pagination (25–50 per page).
 - Row detail drawer with full message data.
 - Export to CSV and "resend to Google Sheet".
-- Free version can show a teaser with the last 10 entries.
+- Pro add-on only. Free stores the rows (data layer) and shows no locked screens or teasers.
 
 ---
 
@@ -273,13 +277,13 @@ Simple example of the math: 5,000 activated installs × 2% conversion × $79 = $
 
 ## 8. Decision summary
 
-- **Model:** open-core freemium. Free core sync with unlimited rows and rules. Pro for OAuth connect, two-way sync, entries, alerts/retry, routing, WooCommerce, extra form builders, advanced sheet tools.
+- **Model:** open-core freemium. Free core sync with unlimited rows and rules, all 3 connection modes, retry queue, failure alerts, sheet tools, and logs. Pro (separate add-on) for one-click Google connect, Entries page, two-way sync, conditional logic, WooCommerce, extra form builders, log export.
 - **Platform:** Freemius (~6.1% + $0.50 + gateway fees).
 - **Prices:** Pro $49/yr launch, $79/yr regular (1 site); $149/yr 5 sites; Agency $199/yr 25 sites; lifetime $249 only as an option.
 - **Promise to keep:** core sync is free forever, no per-row fees, your data stays on your site and your Google account.
-- **First build:** the licence stub + Entries data layer + OAuth one-click connect + failure alerts/retry. Then launch.
+- **First build:** Entries page in a new Pro add-on plugin, and start Google verification for the one-click connect Google app (up to 10 business days). Add OAuth one-click connect and log CSV export. Then launch.
 - **Next step for this plugin:** update `readme.txt` copy so it no longer promises "everything is free", then start Phase 1.
-- **Phase 0 status (23 December 2026):** done. `WPSUS_License` wrapper added (Free by default, filter hooks ready for Freemius, no network calls) and the Entries data layer is built (`wpsus_entries` table, sync engine saves every matched submission, retry success updates the entry). Nothing is locked in the Free plugin. See `09-data-model-and-hooks.md`, `11-testing-and-release.md`, and `15-license-protection-rnd.md`. Readme copy change for the Pro split is still open.
+- **Phase 0 status (23 December 2026):** done. `WPSUS_License` wrapper added (Free by default, filter hooks ready for Freemius, no network calls) and the Entries data layer is built (`wpsus_entries` table, sync engine saves every matched submission, retry success updates the entry). Readme copy is updated in `readme.txt` and `README.md`, and the free/Pro split is written down in section 3. Nothing is locked in the Free plugin. See `09-data-model-and-hooks.md`, `11-testing-and-release.md`, and `15-license-protection-rnd.md`.
 
 ---
 

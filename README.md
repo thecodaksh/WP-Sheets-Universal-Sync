@@ -1,6 +1,6 @@
 # WP Sheets Universal Sync
 
-**WP Sheets Universal Sync** is a lightweight, free, and open-source WordPress plugin that syncs your form submissions directly to Google Sheets in real time — with zero row limits or paywalls. It supports Contact Form 7, Elementor Pro Forms, WPForms, Gravity Forms, and Ninja Forms.
+**WP Sheets Universal Sync** is a lightweight, free, and open-source WordPress plugin that syncs your form submissions directly to Google Sheets in real time — with zero row limits and no per-row fees. The core sync is free forever. A Pro add-on for power tools (one-click Google connect, two-way sync, an Entries list) is planned for later. It supports Contact Form 7, Elementor Pro Forms, WPForms, Gravity Forms, and Ninja Forms.
 
 ## ✨ Key Features
 

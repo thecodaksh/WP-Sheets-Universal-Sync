@@ -41,11 +41,9 @@ class WPSUS_License {
 			'oauth_one_click',
 			'two_way_sync',
 			'entries_page',
-			'multi_destination',
-			'woocommerce_sync',
 			'conditional_logic',
+			'woocommerce_sync',
 			'extra_providers',
-			'sheet_tools_advanced',
 			'log_export',
 			'priority_support',
 		);

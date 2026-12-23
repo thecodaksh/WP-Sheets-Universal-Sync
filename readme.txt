@@ -14,7 +14,7 @@ Automatically sync form submissions to Google Sheets in real time. Core sync is 
 
 Stop manually exporting CSV files! WP Sheets Universal Sync connects your WordPress site directly to Google Sheets so your team can view live leads and form entries in a clean spreadsheet.
 
-Core sync is free with no row limit and no locked features. All five form plugins, all connection modes, and unlimited sync rules work in the free plugin.
+Core sync is free forever with no row limit and no locked features. All five form plugins, all three connection modes (Apps Script webhook, Service Account JSON, and your own Google OAuth app), the retry queue, failure alerts, sheet tools, and unlimited sync rules work in the free plugin. A Pro add-on is planned for later. It will add power tools such as one-click Google connect, two-way sync, and an Entries list. Nothing that works today will move behind a paywall.
 
 **Key Features:**
 
@@ -60,7 +60,11 @@ Core sync is free with no row limit and no locked features. All five form plugin
 
 = Is there a limit on how many rows I can sync? =
 
-No. The core sync has zero row limits and is free to use. There are no per-row or per-submission fees.
+No. The core sync has zero row limits and is free forever. There are no per-row or per-submission fees.
+
+= Is there a Pro version? =
+
+Not yet. The core sync stays free forever: all five form plugins, unlimited rows and rules, all three connection modes, the retry queue, failure alerts, sheet tools, and Sync Logs. A paid Pro add-on is planned for power tools such as one-click Google connect (no Google Cloud setup), two-way sync, and an Entries list in WordPress. Pro will be a separate add-on plugin, so the free plugin on WordPress.org has no locked features.
 
 = Does my data pass through your servers? =
 
@@ -124,6 +128,7 @@ This plugin connects to outside services only to send form data to the destinati
 == Changelog ==
 
 = 1.9.0 =
+* Description and FAQ now state the free forever core promise and the planned Pro add-on clearly. No feature that works today is locked or moved to Pro.
 * Row identity: each submission gets a stable row key. The key uses the form entry ID when the provider gives one (WPForms, Gravity Forms, Ninja Forms), or a short hash of the submit time and field values.
 * New rule option "Lookup column" (default `_wpsus_id`). In OAuth and Service Account modes, the plugin writes the row key in that column, adds the column header to row 1 when missing, and puts the key in the row.
 * Update instead of append: when a row with the same key is already in the lookup column, the plugin updates that row. A retry or Resend after a timeout never appends the same submission twice.
