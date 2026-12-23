@@ -294,6 +294,36 @@ class EntriesIntegrationTest extends TestCase {
 		}
 	}
 
+	public function test_get_forms_groups_entries_by_provider_and_form() {
+		$marker_a = $this->mark();
+		$marker_b = $this->mark();
+
+		WPSUS_Entries::add( $this->makeSubmission( array( 'form_id' => $marker_a, 'form_title' => 'Admission Form', 'submitted_at' => '2026-12-18T08:00:00+00:00' ) ) );
+		WPSUS_Entries::add( $this->makeSubmission( array( 'form_id' => $marker_a, 'form_title' => 'Admission Form', 'submitted_at' => '2026-12-22T10:00:00+00:00' ) ) );
+		WPSUS_Entries::add( $this->makeSubmission( array( 'form_provider' => 'wpforms', 'form_id' => $marker_b, 'form_title' => 'Contact Form', 'submitted_at' => '2026-12-20T09:00:00+00:00' ) ) );
+
+		$forms = WPSUS_Entries::get_forms( 500 );
+		$found = array();
+		foreach ( $forms as $form ) {
+			if ( $form['form_id'] === $marker_a || $form['form_id'] === $marker_b ) {
+				$found[ $form['form_id'] ] = $form;
+			}
+		}
+
+		$this->assertCount( 2, $found );
+		$this->assertSame( 'cf7', $found[ $marker_a ]['provider'] );
+		$this->assertSame( 'Admission Form', $found[ $marker_a ]['form_title'] );
+		$this->assertSame( 2, $found[ $marker_a ]['total'] );
+		$this->assertSame( 'wpforms', $found[ $marker_b ]['provider'] );
+		$this->assertSame( 'Contact Form', $found[ $marker_b ]['form_title'] );
+		$this->assertSame( 1, $found[ $marker_b ]['total'] );
+
+		// Newer activity comes first.
+		$ids = array_column( $forms, 'form_id' );
+		$this->assertLessThan( array_search( $marker_b, $ids, true ), array_search( $marker_a, $ids, true ) );
+		$this->assertIsArray( WPSUS_Entries::get_forms( 0 ) );
+	}
+
 	public function test_prune_keeps_newest_rows_with_filter() {
 		if ( WPSUS_Entries::count_entries() > 0 ) {
 			$this->markTestSkipped( 'Live entries exist; prune is not run on shared data.' );

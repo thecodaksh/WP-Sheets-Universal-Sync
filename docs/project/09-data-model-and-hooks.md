@@ -84,6 +84,7 @@ Created on activation and checked on version change (`WPSUS_Sync_Log::maybe_upgr
 Created by `WPSUS_Retry_Queue::create_table()` on activation and on version change (`maybe_upgrade()`). See [07-logs-and-monitoring.md](07-logs-and-monitoring.md).
 
 `{prefix}wpsus_entries` — entries data layer (Phase 0). Columns: `id`, `provider`, `form_id`, `form_title`, `entry_id`, `row_key` (stable row key), `page_url`, `fields` (JSON of field values), `field_labels` (JSON of field labels), `submitted_at` (UTC), `status` (`pending` / `synced` / `failed`), `message` (first sync error, empty when synced), `rules_total`, `rules_failed`, `created_at`, `updated_at` (UTC).
+Read helpers used by the Pro add-on Entries page: `get_entries()`, `count_entries()`, `get_forms()` (distinct provider + form with entry count, newest activity first), `count_by_status()`.
 Created by `WPSUS_Entries::create_table()` on activation and on version change (`maybe_upgrade()`). The sync engine saves one row for every submission that matches at least one enabled rule (`WPSUS_Entries::add()`), before the first send. `record_sync()` sets the status after the first try. A successful retry or Resend calls `record_retry_success()`; the entry becomes `synced` when no failed rules remain. Field values are cleaned, each value is capped at 5000 characters, and at most 200 fields are kept per entry. Rows stay on the site, are capped at the newest 5000 rows (filter `wpsus_entries_max_rows`), and are removed on uninstall. Free plugin: storage and reads only, no lock.
 
 ## Constants
@@ -160,6 +161,10 @@ Writes one failed row to Sync Logs through `WPSUS_System_Log::log_external()`. T
 | `cron_schedules` (filter) | `WPSUS_Retry_Queue::add_schedule` | Retry queue |
 
 Form provider hooks and system log hooks are listed in [04-form-providers.md](04-form-providers.md) and [07-logs-and-monitoring.md](07-logs-and-monitoring.md).
+
+### Extension actions
+
+- `wpsus_logs_page_actions` (action) — fires in the Sync Logs page action row, after the Verify signatures and Clear Logs buttons. Use it to add extra buttons (for example, the Pro add-on's Log CSV export). The hook gets no arguments; read the current page filters from `$_GET` (`source`, `status`, `s`).
 
 ## Multisite behavior
 

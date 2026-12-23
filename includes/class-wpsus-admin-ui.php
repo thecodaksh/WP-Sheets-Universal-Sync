@@ -2383,6 +2383,7 @@ class WPSUS_Admin_UI {
 								<?php esc_html_e( 'Clear Logs', 'wp-sheets-universal-sync' ); ?>
 							</button>
 						</form>
+						<?php do_action( 'wpsus_logs_page_actions' ); ?>
 					</div>
 				</div>
 

@@ -540,6 +540,34 @@ class WPSUS_Entries {
 	}
 
 	/**
+	 * List the forms that have stored entries, newest activity first.
+	 *
+	 * @param int $limit Maximum forms. Default 200, max 500.
+	 * @return array[] Each row: provider, form_id, form_title, total.
+	 */
+	public static function get_forms( $limit = 200 ) {
+		global $wpdb;
+
+		$limit = max( 1, min( 500, (int) $limit ) );
+		$table = self::table_name();
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- custom table aggregate with integer limit.
+		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT provider, form_id, MAX(form_title) AS form_title, COUNT(*) AS total, MAX(submitted_at) AS last_at FROM {$table} GROUP BY provider, form_id ORDER BY last_at DESC LIMIT %d", $limit ), ARRAY_A );
+
+		$out = array();
+		foreach ( $rows as $row ) {
+			$out[] = array(
+				'provider'   => isset( $row['provider'] ) ? (string) $row['provider'] : '',
+				'form_id'    => isset( $row['form_id'] ) ? (string) $row['form_id'] : '',
+				'form_title' => isset( $row['form_title'] ) ? (string) $row['form_title'] : '',
+				'total'      => isset( $row['total'] ) ? (int) $row['total'] : 0,
+			);
+		}
+
+		return $out;
+	}
+
+	/**
 	 * Count entries per status.
 	 *
 	 * @return array<string,int>

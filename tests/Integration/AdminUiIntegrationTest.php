@@ -277,6 +277,22 @@ class AdminUiIntegrationTest extends TestCase {
 		$this->assertFalse( get_transient( 'wpsus_resend_msg_' . get_current_user_id() ), 'Notice transient is removed after display.' );
 	}
 
+	public function test_logs_page_fires_actions_hook_in_action_row() {
+		$callback = static function () {
+			echo '<a class="wpsus-test-logs-action" href="#export">Test action</a>';
+		};
+		add_action( 'wpsus_logs_page_actions', $callback );
+		$out = $this->render( 'render_logs_page' );
+		remove_action( 'wpsus_logs_page_actions', $callback );
+
+		$this->assertStringContainsString( 'wpsus-test-logs-action', $out );
+		$clear  = strpos( $out, 'id="wpsus_clear_logs"' );
+		$action = strpos( $out, 'wpsus-test-logs-action' );
+		$this->assertNotFalse( $clear );
+		$this->assertNotFalse( $action );
+		$this->assertLessThan( $action, $clear, 'Extra actions come after the Clear Logs button.' );
+	}
+
 	/* ---------------------------------------------------------------------
 	 * Summary and Settings screens
 	 * ----------------------------------------------------------------- */

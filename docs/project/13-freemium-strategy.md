@@ -283,6 +283,7 @@ Simple example of the math: 5,000 activated installs × 2% conversion × $79 = $
 - **Promise to keep:** core sync is free forever, no per-row fees, your data stays on your site and your Google account.
 - **First build:** Entries page in a new Pro add-on plugin, and start Google verification for the one-click connect Google app (up to 10 business days). Add OAuth one-click connect and log CSV export. Then launch.
 - **Next step for this plugin:** update `readme.txt` copy so it no longer promises "everything is free", then start Phase 1.
+- **Phase 1 status (in progress, 23 December 2026):** the Pro add-on plugin exists (`wp-content/plugins/wp-sheets-universal-sync-pro/`, version 0.1.0). Done: Entries page (list, search, form/date/status filters, paging, row detail, CSV export, licence lock) and Sync Logs CSV export (button added through the free `wpsus_logs_page_actions` hook; Pro feature `log_export`). Still open: OAuth one-click connect, which needs the shared Google app and auth server (start Google verification first).
 - **Phase 0 status (23 December 2026):** done. `WPSUS_License` wrapper added (Free by default, filter hooks ready for Freemius, no network calls) and the Entries data layer is built (`wpsus_entries` table, sync engine saves every matched submission, retry success updates the entry). Readme copy is updated in `readme.txt` and `README.md`, and the free/Pro split is written down in section 3. Nothing is locked in the Free plugin. See `09-data-model-and-hooks.md`, `11-testing-and-release.md`, and `15-license-protection-rnd.md`.
 
 ---
